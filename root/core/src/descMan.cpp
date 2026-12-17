@@ -1,4 +1,5 @@
 #include "descMan.h"
+#include "vulkan/vulkan_core.h"
 
 #include <fmt/format.h>
 
@@ -30,7 +31,8 @@ namespace Nova::GE {
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
             .size  = size,
             .usage = VK_BUFFER_USAGE_2_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT |
-                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                     VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT
         };
         VmaAllocationCreateInfo allocCI{
             .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |

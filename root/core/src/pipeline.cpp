@@ -16,6 +16,12 @@ namespace Nova::GE {
     }
     void Pipeline::init(vk::Device device, vk::detail::DispatchLoaderDynamic& dld, CreateInfo::Pipeline& ci) {
         // First make the layout
+
+        ci.colorBlending.setAttachments(ci.colorBlendAttachment);
+        ci.vertexLayout
+            .setVertexBindingDescriptions(ci.binding)
+            .setVertexAttributeDescriptions(ci.vertexAttribs);
+
         this->layout = makePipelineLayout(device, dld, ci.layout);
 
         vk::PipelineDynamicStateCreateInfo dynamicState{};

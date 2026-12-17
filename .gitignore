@@ -13,7 +13,6 @@ build.log
 *.ilk
 *.idb
 *.ipdb
-*.obj
 *.ilk
 *.idb
 *.ipdb
@@ -26,4 +25,4 @@ CMakeFiles
 bin
 .cache
 compile_commands.json
-imgui.ini
+imgui.ini.xmake/

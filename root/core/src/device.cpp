@@ -236,7 +236,7 @@ namespace Nova::GE {
         auto shader = makeRef<Shader>(path, stage, &mLogicalDevice);
 
         // NOVA_INFO(*log, "Created {} shader from {}", vk::to_string(stage), path);
-        printf("device(%i) createShader(): done\n");
+        printf("device(%i) createShader(): done\n", devId);
         shaders.push_back(shader);
         return shader;
     }

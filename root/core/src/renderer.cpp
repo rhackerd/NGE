@@ -35,6 +35,7 @@ namespace Nova::Graphics {
             .setSwapchainFormat(graphics.getSwapchain().getFormat())
             .setDepthFormat(graphics.getSwapchain().getDepthFormat())
             .setMSAA(graphics.getSwapchain().getSampleCount())
+            .enableAlphaBlend()
             .build();
         m_pipeline = m_device->createPipeline(pipelineCI);
         m_pipelineLayout = m_pipeline.lock()->getLayout();
