@@ -25,6 +25,7 @@ pre,.scroll{overflow-x:auto}.scroll a{flex:none}
 code{font:.92em/1.5 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
 pre{background:var(--panel);padding:14px 16px;margin:0 0 16px;border-radius:6px;max-width:100%}
 .tint pre{background:var(--bg)}pre code{overflow-wrap:normal;white-space:pre}
+pre i{font-style:normal;color:var(--soft)}
 .code{position:relative}.code button{float:right;margin:0 0 6px 8px}
 table{border-collapse:collapse;width:100%;margin:0 0 18px;font-variant-numeric:tabular-nums}
 th,td{text-align:start;padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
@@ -49,9 +50,10 @@ label{display:block}label.ck{display:flex;gap:10px;align-items:center;min-height
 .bars .hot i{background:var(--hot)}.bars b{font-variant-numeric:tabular-nums}
 figure{margin:0 0 20px;overflow-x:auto}figure svg{min-width:680px;width:100%}figcaption{position:sticky;left:0;max-width:calc(100vw - 32px)}figcaption,.src{color:var(--soft);font-size:15px}
 svg{max-width:100%;height:auto;display:block;font-family:Barlow,system-ui,sans-serif}
+figure.sm svg{min-width:560px}.steps>li{margin-bottom:10px}.out{font-variant-numeric:tabular-nums}
 dl{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr);gap:8px 16px;margin:0 0 16px}dt{font-weight:600}dd{margin:0}
 .next{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 @media(min-width:900px){nav{position:sticky;top:0;z-index:5}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-@media(max-width:600px){table{font-size:14px}.bars div{grid-template-columns:minmax(0,1fr) 6em}.bars i{grid-column:1/-1;grid-row:2}dl{grid-template-columns:1fr}dd{margin-bottom:8px}
+@media(max-width:600px){.code button{float:none;display:block;margin:0 0 6px auto}table{font-size:14px}.bars div{grid-template-columns:minmax(0,1fr) 6em}.bars i{grid-column:1/-1;grid-row:2}dl{grid-template-columns:1fr}dd{margin-bottom:8px}
 .stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;font-weight:600}.stack td:empty{display:none}}

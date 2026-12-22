@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>How the RK3588 VOP2 display engine works</title>
+<meta name="claude:search" content="Explains how the VOP2 display engine in the RK3588 turns a framebuffer into a picture: windows, layers, video ports, timing and shadow registers. Includes an interactive screen that shows the register values, and C++ code for a first picture, page flips and overlays.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="vop2.html" aria-current=page>Inside VOP2</a><a href="hdmi.html">Inside HDMI</a><a href="gpu-inside.html">Inside the GPU</a><a href="npu-inside.html">Inside the NPU</a><a href="nvme.html">Inside PCIe and NVMe</a><a href="i2c.html">Inside I2C</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<style>
+.play{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:24px 40px;align-items:start}
+.scr{position:relative;width:100%;aspect-ratio:16/9;background:#b3261e;overflow:hidden;border:6px solid var(--ink);border-radius:8px}
+.scr div{position:absolute;display:grid;place-items:center;font-weight:600;cursor:grab;touch-action:none;color:#fff;font-size:15px}
+.scr .sel{outline:3px solid #fff;outline-offset:-3px}
+.ctl label{margin:0}#regs td:nth-child(-n+2) code{white-space:nowrap}#regs td{padding-inline-end:14px}
+</style>
+<header class="band hero"><div><h1>VOP2: how memory becomes a picture</h1>
+<p>VOP2 is a machine that reads pixels from RAM all the time, line by line, and sends them to the monitor at exactly the right moment. The CPU only tells it where to read.</p></div></header>
+<section class="band"><div>
+<h2>The idea</h2>
+<p>A 1080p screen at 60 Hz needs a new pixel every 6.7 nanoseconds, without a single pause. No CPU can do that by hand, so the chip has a separate engine for it. "VOP" means Video Output Processor. It has four stages:</p>
+<figure><svg viewBox="0 0 900 250" role="img" aria-label="Framebuffers in RAM go to windows, then to the overlay mixer, then to a video port, then to HDMI" fill="currentColor" font-size="15" text-anchor="middle">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="20" width="130" height="210" rx="6"/><rect x="200" y="20" width="160" height="56" rx="6"/><rect x="200" y="97" width="160" height="56" rx="6"/><rect x="200" y="174" width="160" height="56" rx="6"/><rect x="430" y="20" width="130" height="210" rx="6"/><rect x="630" y="75" width="130" height="100" rx="6"/><rect x="820" y="95" width="79" height="60" rx="6"/>
+<path d="M131 48h67" marker-end="url(#a)"/><path d="M131 125h67" marker-end="url(#a)"/><path d="M131 202h67" marker-end="url(#a)"/><path d="M360 48h68" marker-end="url(#a)"/><path d="M360 125h68" marker-end="url(#a)"/><path d="M360 202h68" marker-end="url(#a)"/><path d="M560 125h68" marker-end="url(#a)"/><path d="M760 125h58" marker-end="url(#a)"/></g>
+<text x="66" y="118">RAM</text><text x="66" y="140" font-size="14">framebuffers</text>
+<text x="280" y="45">Window</text><text x="280" y="65" font-size="14">desktop</text><text x="280" y="122">Window</text><text x="280" y="142" font-size="14">video, resized</text><text x="280" y="199">Window</text><text x="280" y="219" font-size="14">mouse pointer</text>
+<text x="495" y="110">Overlay</text><text x="495" y="131" font-size="14">stacks layers,</text><text x="495" y="149" font-size="14">bottom to top</text>
+<text x="695" y="118">Video port</text><text x="695" y="139" font-size="14">adds timing</text><text x="860" y="130">HDMI</text></svg>
+<figcaption>One path from memory to the plug. The chip has eight windows and four video ports, so it can drive several screens at once.</figcaption></figure>
+<div class="two"><div>
+<h3>Window</h3><p>Reads one rectangle of pixels from RAM. It can place it anywhere, resize it and convert its colours. A mouse pointer in its own window moves without redrawing anything below it.</p>
+<h3>Overlay</h3><p>Decides which window is on top and blends transparent parts.</p></div><div>
+<h3>Video port</h3><p>One port feeds one monitor. It makes the timing: when a line starts, when it ends, when a new frame begins.</p>
+<h3>Interface</h3><p>A switch that connects a port to HDMI, DisplayPort, eDP or MIPI. On this board the Linux device tree connects port 0 to the first HDMI output and port 1 to the second.</p></div></div>
+<h3>Two kinds of window</h3>
+<table class="stack"><thead><tr><th>Window</th><th>Registers at</th><th>Good for</th></tr></thead><tbody>
+<tr><td><b>Esmart0 to 3</b></td><td>0x1800, 0x1A00, 0x1C00, 0x1E00</td><td>Plain pixels, the way a CPU writes them. <b>Start with this one</b></td></tr>
+<tr><td>Cluster0 to 3</td><td>0x1000, 0x1200, 0x1400, 0x1600</td><td>Large, compressed pictures from the GPU or video decoder</td></tr></tbody></table>
+<p>All offsets on this page count from the VOP2 base, 0xFDD90000.</p>
+</div></section>
+<section class="band tint"><div>
+<h2>Try it: move windows, see the registers</h2>
+<p>Drag a window or use the controls. Shrink or hide the desktop to see the red behind it. That is the port's background colour, which needs no memory at all.</p>
+<div class="play"><div><div class="scr" id="scr"></div>
+<div class="row" id="pick" role="group" aria-label="Choose a window" style="margin-top:14px"></div>
+<div class="ctl"><label>Left edge <b id="vx" class="out"></b><input type="range" id="x" min="0" max="1919"></label>
+<label>Top edge <b id="vy" class="out"></b><input type="range" id="y" min="0" max="1079"></label>
+<label>Width on screen <b id="vw" class="out"></b><input type="range" id="w" min="64" max="1920"></label></div>
+<div class="row"><button type="button" id="up">Move up a layer</button><button type="button" id="dn">Move down</button><button type="button" id="en">Hide</button></div></div>
+<div aria-live="polite"><h3 id="rt" style="margin-top:0"></h3><table class="stack" id="regs"><thead><tr><th>Register</th><th>Value</th><th>Meaning</th></tr></thead><tbody></tbody></table></div></div>
+</div></section>
+<section class="band"><div>
+<h2>Timing: why 1080p is really 2200 × 1125</h2>
+<p>Old picture tubes needed time to move the beam back to the left and to the top. Modern signals keep those pauses. Inside them come the <b>sync pulses</b>, which tell the monitor "new line" and "new frame".</p>
+<div class="row" id="modes" role="group" aria-label="Video mode"></div>
+<figure class="sm"><svg id="tm" viewBox="0 0 700 400" role="img" aria-label="Visible area inside the total frame"></svg></figure>
+<div id="tx" aria-live="polite"></div>
+<p>VOP2 counts from the start of the sync pulse, while mode tables count from the first visible pixel. That is why the code subtracts.</p>
+<pre class="cmd"><code>struct Mode {
+    u32 pixel_khz;
+    u16 w, hsync_start, hsync_end, htotal;
+    u16 h, vsync_start, vsync_end, vtotal;
+};
+constexpr Mode MODE_1080P60 = {148500, 1920, 2008, 2052, 2200,
+                                       1080, 1084, 1089, 1125};
+
+void vop_set_mode(const Mode&amp; m) {
+    <i>// The hardware counts from the start of the sync pulse, not from the first pixel.</i>
+    const u32 hact = m.htotal - m.hsync_start;
+    const u32 vact = m.vtotal - m.vsync_start;
+    const u32 hsync = m.hsync_end - m.hsync_start;
+    const u32 bg_delay = 54;                                 <i>// 52 on ports 2 and 3</i>
+
+    vop(VP0 + 0x48) = m.htotal &lt;&lt; 16 | hsync;
+    vop(VP0 + 0x4C) = hact &lt;&lt; 16 | (hact + m.w);
+    vop(VP0 + 0x50) = m.vtotal &lt;&lt; 16 | (m.vsync_end - m.vsync_start);
+    vop(VP0 + 0x54) = vact &lt;&lt; 16 | (vact + m.h);
+
+    vop(VP0 + 0x34) = hact &lt;&lt; 16 | (hact + m.w);             <i>// final image, not resized</i>
+    vop(VP0 + 0x38) = vact &lt;&lt; 16 | (vact + m.h);
+    vop(VP0 + 0x3C) = 0x1000 &lt;&lt; 16 | 0x1000;                 <i>// scale 1.0</i>
+    vop(VP0 + 0x40) = 0;
+
+    vop(0x6E0)      = bg_delay &lt;&lt; 24;                        <i>// start early enough for the mixers</i>
+    vop(VP0 + 0x30) = (bg_delay + m.w / 2 - 1) &lt;&lt; 16 | hsync;
+}</code></pre>
+</div></section>
+<section class="band tint"><div>
+<h2 id="shadow">The most important trick: shadow registers</h2>
+<p>If you changed the address in the middle of a frame, the top half would show the old picture and the bottom half the new one. So most VOP2 registers have two copies:</p>
+<ol class="steps"><li><b>You write</b> to the waiting copy. Nothing changes on screen.</li>
+<li><b>You commit</b> by writing register 0x000, called CFG_DONE. It says "port 0 is ready".</li>
+<li><b>At the next frame</b> the hardware copies everything over at once.</li></ol>
+<div class="note"><p>If your writes do nothing, you probably forgot the commit. If the commit does nothing, the port has no running pixel clock, so the "next frame" never comes.</p></div>
+<pre class="cmd"><code>constexpr u64 VOP     = 0xFDD90000;
+constexpr u64 VOP_GRF = 0xFD5A4000;
+constexpr u64 VO1_GRF = 0xFD5A8000;
+
+constexpr u32 VP0     = 0xC00;     <i>// video port 0</i>
+constexpr u32 ESMART0 = 0x1800;    <i>// window: a simple picture layer</i>
+
+inline volatile u32&amp; vop(u32 off) { return reg(VOP, off); }
+
+<i>// Everything you wrote for port 0 takes effect together at the next frame.</i>
+inline void vop_commit() {
+    asm volatile("dsb sy");        <i>// pixels and registers first</i>
+    vop(0x000) = 1u &lt;&lt; 15 | 1u &lt;&lt; 0 | 1u &lt;&lt; 16;
+}</code></pre>
+</div></section>
+<section class="band"><div>
+<h2>Code: from nothing to a picture</h2>
+<p>The helpers <code>reg</code>, <code>masked</code> and <code>wait_for</code> are used on all "Inside" pages:</p>
+<pre class="cmd"><code>inline volatile u32&amp; reg(u64 base, u32 off) {
+    return *reinterpret_cast&lt;volatile u32*>(base + off);
+}
+constexpr u32 masked(u32 mask, u32 val) { return (mask &lt;&lt; 16) | (val &amp; mask); }
+
+void delay_us(u32 us);
+
+<i>// Wait until condition() is true. Gives up instead of hanging the kernel.</i>
+template &lt;class F> bool wait_for(F condition, u32 timeout_us) {
+    for (u32 t = 0; t &lt; timeout_us; t += 10) {
+        if (condition()) return true;
+        delay_us(10);
+    }
+    return condition();
+}</code></pre>
+<h3>1. Wake it up</h3>
+<p>First switch on the power domain and clocks, see the <a href="workbench.html">workbench</a>. Then check the version register. It is the best test that power and clocks work.</p>
+<pre class="cmd"><code>bool vop_init() {
+    if (vop(0x004) != 0x40176786) return false;   <i>// wrong value: power or clock is off</i>
+    vop(0x034) &amp;= ~0x8Fu;                         <i>// power up the window groups</i>
+    vop(0x000)  = 1u &lt;&lt; 15;                       <i>// allow shadow updates</i>
+    vop(0x008) &amp;= ~(1u &lt;&lt; 31);                    <i>// auto clock gating off (Linux does this too)</i>
+    return true;
+}</code></pre>
+<h3>2. Connect the port to HDMI</h3>
+<p>VOP2 works on four pixels at a time, so its core clock is a quarter of the pixel clock. The dividers here tell HDMI about that.</p>
+<pre class="cmd"><code>void vop_route_vp0_to_hdmi0() {
+    vop(VP0 + 0x0C) = 2;                                     <i>// core clock = pixel clock / 4</i>
+    vop(0x028) = (vop(0x028) &amp; ~(3u &lt;&lt; 16)) | 1u &lt;&lt; 3;       <i>// HDMI0 on, fed by port 0</i>
+    vop(0x02C) = (vop(0x02C) &amp; ~(7u &lt;&lt; 16)) | 1u &lt;&lt; 18 | 2u &lt;&lt; 16;
+    reg(VOP_GRF, 0x08) = masked(1u &lt;&lt; 1, 1u &lt;&lt; 1);           <i>// HDMI0, not eDP0</i>
+    reg(VO1_GRF, 0x00) = masked(3u &lt;&lt; 5, 0);                 <i>// sync polarity: positive</i>
+    vop(0x030) |= 1u &lt;&lt; 28;                                  <i>// apply the routing now</i>
+}</code></pre>
+<h3>3. Show a colour</h3>
+<p>Do this before any framebuffer. A red screen proves that the port, HDMI and the PHY all work. If a picture fails later, you know the fault is in the window or the memory.</p>
+<pre class="cmd"><code>void vop_first_light() {
+    vop(VP0 + 0x2C) = 0x3FFu &lt;&lt; 20;    <i>// background: 10 bits each of R, G, B. This is red</i>
+    vop(VP0 + 0x04) = 0;
+    vop_commit();
+    vop(VP0 + 0x00) = 15;              <i>// output mode. Clearing bit 31 leaves standby</i>
+}</code></pre>
+<h3>4. Show a framebuffer</h3>
+<p><b>Stride</b> is the length of one line in memory. For 1920 pixels of 4 bytes it is 7680 bytes, and the register wants it in 4-byte words: 1920.</p>
+<pre class="cmd"><code>enum class Fmt : u32 { XRGB8888 = 0, RGB888 = 1, RGB565 = 2, NV12 = 4 };
+
+struct Fb { u32 pa; u16 w, h; u32 stride; Fmt fmt; };   <i>// pa must be below 4 GiB</i>
+
+void esmart_show(u32 win, const Fb&amp; fb, u16 x, u16 y) {
+    const u32 size = (fb.h - 1u) &lt;&lt; 16 | (fb.w - 1u);
+    vop(win + 0x04) = 0x0B &lt;&lt; 12 | 0x0A &lt;&lt; 4;       <i>// bus IDs Linux uses for Esmart0</i>
+    vop(win + 0x14) = fb.pa;                        <i>// where the pixels are</i>
+    vop(win + 0x1C) = fb.stride / 4;                <i>// line length, in 32-bit words</i>
+    vop(win + 0x20) = size;                         <i>// size in memory</i>
+    vop(win + 0x24) = size;                         <i>// size on screen: same, so no scaling</i>
+    vop(win + 0x28) = u32(y) &lt;&lt; 16 | x;             <i>// position on screen</i>
+    vop(win + 0x30) = 0;                            <i>// scaler off</i>
+    vop(win + 0x10) = u32(fb.fmt) &lt;&lt; 1 | 1;         <i>// format + enable</i>
+}</code></pre>
+<h3>5. Put the window in the stack</h3>
+<p>LAYER_SEL lists all eight windows from bottom to top, 4 bits each. Each window must appear exactly once, so you swap instead of overwrite.</p>
+<pre class="cmd"><code><i>// Which layer number each window has in LAYER_SEL</i>
+enum Layer : u32 { L_CLUSTER0, L_CLUSTER1, L_ESMART0, L_ESMART1,
+                   L_CLUSTER2, L_CLUSTER3, L_ESMART2, L_ESMART3 };
+
+<i>// Put `win` at height `pos` (0 = bottom). Every window must stay in the list exactly</i>
+<i>// once, so whatever was there swaps places with it.</i>
+u32 place_layer(u32 sel, Layer win, u32 pos) {
+    u32 old = 0;
+    while ((sel >> (4 * old) &amp; 7) != win) old++;
+    const u32 other = sel >> (4 * pos) &amp; 7;
+    sel = (sel &amp; ~(7u &lt;&lt; (4 * pos))) | win &lt;&lt; (4 * pos);
+    if (old != pos) sel = (sel &amp; ~(7u &lt;&lt; (4 * old))) | other &lt;&lt; (4 * old);
+    return sel;
+}
+
+void overlay_one_window() {
+    vop(0x600) &amp;= ~(1u | 1u &lt;&lt; 28 | 3u &lt;&lt; 30);               <i>// RGB, changes follow port 0</i>
+    vop(0x608)  = (vop(0x608) &amp; 0xFCFF0000) | 0x7880;        <i>// port 0: one layer. Esmart0 -> port 0</i>
+    vop(0x604)  = place_layer(vop(0x604), L_ESMART0, 0);
+    vop(0x6F8)  = (vop(0x6F8) &amp; ~0xFFu) | 23;                <i>// pipeline delay of Esmart0</i>
+}</code></pre>
+<h3>6. All together</h3>
+<p>Start the <a href="hdmi.html">HDMI PHY</a> first, because it makes the pixel clock. Then select that clock for port 0: write <code>0x01800080</code> to 0xFD7C04C0.</p>
+<pre class="cmd"><code>bool display_start(const Fb&amp; fb) {
+    if (!vop_init()) return false;
+    vop_route_vp0_to_hdmi0();
+    vop_set_mode(MODE_1080P60);
+    vop_first_light();                 <i>// stop here first: you want a red screen</i>
+    overlay_one_window();
+    esmart_show(ESMART0, fb, 0, 0);
+    vop_commit();
+    return true;
+}</code></pre>
+</div></section>
+<section class="band tint"><div>
+<h2>Smooth movement: two buffers and vblank</h2>
+<p>Draw into a buffer that is not on screen, then swap. The pause between two frames is called <b>vblank</b>, and VOP2 reports it as interrupt bit 5 of port 0. The interrupt itself is number 188.</p>
+<pre class="cmd"><code>void wait_vblank() {
+    vop(0xA4) = 1u &lt;&lt; 5 | 1u &lt;&lt; 21;                 <i>// clear the old event (write-masked)</i>
+    while (!(vop(0xA8) &amp; 1u &lt;&lt; 5)) { }              <i>// bit 5: a new frame has started</i>
+}
+
+void flip(u32 new_pa) {
+    vop(ESMART0 + 0x14) = new_pa;
+    vop_commit();
+    wait_vblank();                                  <i>// now the old buffer is free to draw in</i>
+}</code></pre>
+<p>Here the code polls. In a kernel, enable the interrupt with 0xA0 = <code>0x00200020</code> and wake the waiting thread from the handler.</p>
+<h2 style="margin-top:32px">When it goes wrong</h2>
+<table class="stack"><thead><tr><th>You see</th><th>Likely cause</th></tr></thead><tbody>
+<tr><td>Core freezes at the first read</td><td>Power domain or bus clock is off</td></tr>
+<tr><td>Version reads wrong</td><td>Wrong base address, or the block is still in reset</td></tr>
+<tr><td>No signal at all</td><td>PHY, pixel clock or routing. Not a window problem</td></tr>
+<tr><td>Background colour, but no picture</td><td>Window not enabled, not in the lowest layers, or owned by another port</td></tr>
+<tr><td>Picture leans or repeats</td><td>Stride is wrong. It counts 4-byte words</td></tr>
+<tr><td>Red and blue swapped</td><td>Set bit 14 in the window's region control</td></tr>
+<tr><td>Old pixels or stripes stay</td><td>The pixels are still in the CPU cache. Clean it, or map the framebuffer uncached</td></tr>
+<tr><td>Flicker, or the lower part shifts</td><td>VOP2 ran out of data (interrupt bit 4). Memory too slow or too much on screen</td></tr>
+<tr><td>Nothing for a buffer above 4 GiB</td><td>The address register has 32 bits. Use low memory, or the <a href="npu-inside.html#iommu">IOMMU</a></td></tr></tbody></table>
+<p class="src">Based on Linux's <a href="https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c">rockchip_drm_vop2.c</a> and <a href="https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/rockchip/rockchip_vop2_reg.c">rockchip_vop2_reg.c</a>. The code compiles, and in a test on a PC it produced the register values I worked out from Linux. It has not run on a real board. One open question is sync polarity: the Linux code passes it in two different formats, so if everything else works but the monitor stays dark, try the other value in the routing step.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="kernel-drivers.html">Back: Drivers</a><a href="hdmi.html">Next: Inside HDMI</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),hx=n=>'0x'+(n>>>0).toString(16).toUpperCase().padStart(8,'0');
+const W=[{n:'Desktop',win:'Esmart0',id:2,b:0x1800,sw:1920,sh:1080,x:0,y:0,w:1920,h:1080,f:0,fn:'32-bit colour',st:1920,c:'#1f3fd0',on:1},
+{n:'Video',win:'Esmart1',id:3,b:0x1A00,sw:1280,sh:720,x:200,y:160,w:960,h:540,f:4,fn:'NV12 video',st:320,c:'#0b6b4f',on:1},
+{n:'Pointer',win:'Esmart2',id:6,b:0x1C00,sw:64,sh:64,x:1300,y:600,w:64,h:64,f:0,fn:'32-bit colour',st:64,c:'#1d130d',on:1}];
+let z=[0,1,2],s=1;
+$('pick').innerHTML=W.map((w,i)=>`<button type="button" data-i="${i}">${w.n} (${w.win})</button>`).join('');
+const fac=(a,b)=>a==b?0:a<b?Math.ceil(((a-1)*65536)/(b-1))-1:Math.floor(((a-1)*4096)/(b-1));
+function draw(){const v=W[s];
+ $('scr').innerHTML=z.map((i,k)=>{const w=W[i];return w.on?`<div data-i="${i}" class="${i==s?'sel':''}" style="left:${w.x/19.2}%;top:${w.y/10.8}%;width:${w.w/19.2}%;height:${w.h/10.8}%;background:${w.c};z-index:${k}">${w.w>200?w.n:''}</div>`:''}).join('');
+ [...$('pick').children].forEach((b,i)=>b.setAttribute('aria-pressed',i==s));
+ for(const k of ['x','y','w']){$(k).value=v[k];$('v'+k).textContent=v[k]}
+ $('en').textContent=v.on?'Hide':'Show';$('up').disabled=z.indexOf(s)==2;$('dn').disabled=z.indexOf(s)==0;
+ // place each window with the same swap the driver code uses
+ let sel=0x76543210;const vis=z.filter(i=>W[i].on);
+ vis.forEach((i,p)=>{const d=W[i].id;let o=0;while((sel>>>(4*o)&7)!=d)o++;const t=sel>>>(4*p)&7;const L=[...Array(8)].map((_,q)=>sel>>>(4*q)&7);L[p]=d;if(o!=p)L[o]=t;sel=L.reduce((a,b,q)=>a+b*2**(4*q),0)});
+ const m=(v.w!=v.sw?(v.w>v.sw?1:2):0);
+ $('rt').textContent=`${v.n}: registers of ${v.win}`;
+ const R=[[v.b+0x10,v.f<<1|v.on,`${v.on?'On':'Off'}, ${v.fn}`],[v.b+0x1C,v.f==4?v.st<<16|v.st:v.st,'Line length in 4-byte words'+(v.f==4?', twice: brightness and colour':'')],[v.b+0x20,(v.sh-1)*65536+v.sw-1,`Size in memory: ${v.sw} × ${v.sh}`],[v.b+0x24,(v.h-1)*65536+v.w-1,`Size on screen: ${v.w} × ${v.h}`],[v.b+0x28,v.y*65536+v.x,`Position: ${v.x}, ${v.y}`],
+ [v.b+0x34,m?fac(v.sh,v.h)*65536+fac(v.sw,v.w):0,m?(m==1?'Enlarging':'Shrinking')+' factors':'Not used, same size'],[0x604,sel,'Order of all windows, bottom first'],[0x608,vis.length?0:0,'']];
+ R.pop();R.push([0x608,(0x7880|(vis.length?vis.length-1:8)),`Port 0 owns ${vis.length} layer${vis.length==1?'':'s'} (low half)`]);
+ $('regs').tBodies[0].innerHTML=R.map(r=>`<tr><td data-l="Register"><code>0x${r[0].toString(16).toUpperCase().padStart(4,'0')}</code></td><td data-l="Value"><code>${hx(r[1])}</code></td><td data-l="Meaning">${r[2]}</td></tr>`).join('')}
+const fit=v=>{v.x=Math.max(0,Math.min(1920-v.w,Math.round(v.x)));v.y=Math.max(0,Math.min(1080-v.h,Math.round(v.y)))};
+$('pick').onclick=e=>{const b=e.target.closest('button');if(b){s=+b.dataset.i;draw()}};
+for(const k of ['x','y','w'])$(k).oninput=e=>{const v=W[s];v[k]=+e.target.value;if(k=='w'){v.w=Math.min(v.w&~1,v.sw*8);v.h=Math.max(2,Math.round(v.w*v.sh/v.sw)&~1)}fit(v);draw()};
+$('up').onclick=()=>{const p=z.indexOf(s);[z[p],z[p+1]]=[z[p+1],z[p]];draw()};$('dn').onclick=()=>{const p=z.indexOf(s);[z[p],z[p-1]]=[z[p-1],z[p]];draw()};
+$('en').onclick=()=>{W[s].on^=1;draw()};
+let g=null;$('scr').onpointerdown=e=>{const d=e.target.closest('div[data-i]');if(!d)return;s=+d.dataset.i;const v=W[s];g=[e.clientX,e.clientY,v.x,v.y];$('scr').setPointerCapture(e.pointerId);draw()};
+$('scr').onpointermove=e=>{if(!g)return;const v=W[s],k=1920/$('scr').clientWidth;v.x=g[2]+(e.clientX-g[0])*k;v.y=g[3]+(e.clientY-g[1])*k;fit(v);draw()};
+$('scr').onpointerup=$('scr').onpointercancel=()=>g=null;draw();
+const M=[['1080p 60 Hz',148500,1920,2008,2052,2200,1080,1084,1089,1125],['720p 60 Hz',74250,1280,1390,1430,1650,720,725,730,750],['4K 30 Hz',297000,3840,4016,4104,4400,2160,2168,2178,2250]];
+$('modes').innerHTML=M.map((m,i)=>`<button type="button" data-i="${i}">${m[0]}</button>`).join('');
+const mode=i=>{const [n,k,w,a,b,ht,h,c,d,vt]=M[i];[...$('modes').children].forEach((x,j)=>x.setAttribute('aria-pressed',i==j));
+ const X=v=>v/ht*690+5,Y=v=>v/vt*380+5,r=(x,y,X2,Y2,f)=>`<rect x="${x}" y="${y}" width="${X2-x}" height="${Y2-y}" ${f}/>`;
+ $('tm').innerHTML=r(5,5,695,385,'fill="var(--panel)" stroke="currentColor"')+r(X(a),5,X(b),385,'fill="var(--hot)" opacity=".75"')+r(5,Y(c),695,Math.max(Y(d),Y(c)+3),'fill="var(--hot)" opacity=".75"')+r(5,5,X(w),Y(h),'fill="var(--bar)"')+`<text x="${X(w/2)}" y="${Y(h/2)}" text-anchor="middle" font-size="24" fill="#1d130d" font-weight="600">Visible: ${w} × ${h}</text><text x="${X(w/2)}" y="${Y(h/2)+28}" text-anchor="middle" font-size="16" fill="#1d130d">Total: ${ht} × ${vt}. Blue = sync pulses</text>`;
+ $('tx').innerHTML=`<p>${ht} × ${vt} × ${Math.round(k*1000/ht/vt)} frames = <b>${(k/1000).toFixed(2)} million pixels per second</b>. That is the pixel clock. The picture itself needs ${(w*h*4*Math.round(k*1000/ht/vt)/1e9).toFixed(2)} GB/s from RAM at 4 bytes per pixel.</p>`};
+$('modes').onclick=e=>{const b=e.target.closest('button');b&&mode(+b.dataset.i)};mode(0);
+}
+</script>
+
+</body></html>

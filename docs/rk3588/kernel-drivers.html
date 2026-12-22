@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
 </head><body>
-<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html" aria-current=page>Drivers</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html" aria-current=page>Drivers</a><a href="vop2.html">Inside VOP2</a><a href="hdmi.html">Inside HDMI</a><a href="gpu-inside.html">Inside the GPU</a><a href="npu-inside.html">Inside the NPU</a><a href="nvme.html">Inside PCIe and NVMe</a><a href="i2c.html">Inside I2C</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
 <header class="band hero"><div><h1>Power, clock, reset, pins. Then the device.</h1>
 <p>On the Pi, firmware hides most of this. On RK3588 a block does nothing until you switch it on, and touching one that is off can freeze the core.</p></div></header>
 <section class="band"><div>
@@ -76,7 +76,7 @@ reg = masked(1u &lt;&lt; 6, 0);         // clear bit 6</code></pre>
 <tr><td>QEMU <code>ramfb</code></td><td>Low</td><td>A framebuffer on the <code>virt</code> machine. Lets you build the GUI on top of <code>SI</code> now, without the board</td></tr>
 <tr><td>UEFI firmware, <code>edk2-rk3588</code></td><td>Medium</td><td>Supports this board and sets up HDMI, then offers a framebuffer. Your kernel needs a small UEFI entry</td></tr>
 <tr><td>Vendor U-Boot with a boot logo</td><td>Medium</td><td>Rockchip's older U-Boot can leave a picture on the screen. You would take over its buffer</td></tr>
-<tr><td>Your own driver</td><td>High</td><td>Full control. Study Linux's VOP2, HDMI and PHY drivers first</td></tr></tbody></table>
+<tr><td>Your own driver</td><td>High</td><td>Full control. Start with <a href="vop2.html">Inside VOP2</a> and <a href="hdmi.html">Inside HDMI</a></td></tr></tbody></table>
 <p>Mainline U-Boot is not an option: its Rockchip display code has no RK3588 support. Whichever route you pick, it ends in <code>SI_Add()</code>, so nothing above it changes. I suggest <code>ramfb</code> first, then UEFI.</p>
 </div></section>
 <section class="band"><div>
@@ -97,7 +97,7 @@ static const Driver drivers[] = {
 <li>MoMiKernel is GPL-2.0-only, so you may reuse GPL-2.0 code. Keep the original copyright lines.</li></ol>
 <p class="src">Sources: Linux <code>pinctrl-rockchip.c</code>, <code>gpio-rockchip.c</code>, <code>clk-rk3588.c</code>, <code>rst-rk3588.c</code>, <code>pm-domains.c</code>, <code>dw_mmc.h</code>, <code>rtc-hym8563.c</code>; Trusted Firmware SCMI code; U-Boot <code>drivers/video/rockchip</code>; the edk2-rk3588 readme. The SD card start-up commands, <code>ramfb</code> and the vendor logo route are from general knowledge. None of this has run on the board.</p>
 </div></section>
-<section class="band tint"><div class="next"><a href="kernel-interrupts.html">Back: Interrupts and cores</a><a href="workbench.html">Next: Workbench</a></div></section>
+<section class="band tint"><div class="next"><a href="kernel-interrupts.html">Back: Interrupts and cores</a><a href="vop2.html">Next: Inside VOP2</a></div></section>
 <script src="site.js"></script>
 
 </body></html>

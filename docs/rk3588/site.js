@@ -1,5 +1,7 @@
-// Shared by every page: labels stacked table cells on phones and adds Copy buttons to command blocks.
+// Shared by every page: keeps the current tab in view, labels stacked table cells on phones and adds Copy buttons to command blocks.
 {
+  const tab = document.querySelector('nav [aria-current]');
+  if (tab) tab.parentElement.scrollLeft = tab.offsetLeft - (tab.parentElement.clientWidth - tab.offsetWidth) / 2;
   for (const c of document.querySelectorAll('.stack tbody td'))
     c.dataset.l = c.closest('table').rows[0].cells[c.cellIndex]?.textContent || '';
   for (const pre of document.querySelectorAll('pre.cmd')) {

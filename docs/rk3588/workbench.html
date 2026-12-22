@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
 </head><body>
-<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="workbench.html" aria-current=page>Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="vop2.html">Inside VOP2</a><a href="hdmi.html">Inside HDMI</a><a href="gpu-inside.html">Inside the GPU</a><a href="npu-inside.html">Inside the NPU</a><a href="nvme.html">Inside PCIe and NVMe</a><a href="i2c.html">Inside I2C</a><a href="workbench.html" aria-current=page>Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
 <style>
 .wb{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:32px;align-items:start}@media(max-width:760px){.wb{grid-template-columns:minmax(0,1fr)}}
 .wb select,.wb input{width:100%;min-height:44px;padding:8px 12px;margin:4px 0 14px;border:1.5px solid var(--ink);border-radius:6px;background:var(--bg);color:var(--ink)}
@@ -24,7 +24,7 @@
 <p>Paste the two values from MoMiKernel's exception output.</p>
 <div class="wb"><div><label for="e">ESR</label><input id="e" value="0x86000006" spellcheck="false" autocomplete="off"><label for="r">FAR</label><input id="r" value="0xfffffff000086b58" spellcheck="false" autocomplete="off"></div><div id="ec" aria-live="polite"></div></div>
 <p class="src">The example is the real crash I got when the image was loaded at the wrong address. Data sources: the compiled Linux device tree, <code>clk-rk3588.c</code>, <code>rst-rk3588.c</code>, <code>pm-domains.c</code>, the RK3588 pin tables and Trusted Firmware's address list. Notes under "First check" and the ESR meanings are from general knowledge.</p></div></section>
-<section class="band tint"><div class="next"><a href="kernel-drivers.html">Back: Drivers</a><a href="board.html">Next: Board and pins</a></div></section>
+<section class="band tint"><div class="next"><a href="i2c.html">Back: Inside I2C</a><a href="board.html">Next: Board and pins</a></div></section>
 <script src="site.js"></script><script src="workbench-data.js"></script>
 <script>
 {

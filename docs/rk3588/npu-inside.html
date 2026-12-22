@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>How the RK3588 NPU and its IOMMU work inside</title>
+<meta name="claude:search" content="Explains the RK3588 neural processing unit for driver writers: what a convolution is, how the NPU blocks pass data along, how its command lists work, and how Rockchip's IOMMU translates addresses. Includes a convolution demo and C++ code.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="vop2.html">Inside VOP2</a><a href="hdmi.html">Inside HDMI</a><a href="gpu-inside.html">Inside the GPU</a><a href="npu-inside.html" aria-current=page>Inside the NPU</a><a href="nvme.html">Inside PCIe and NVMe</a><a href="i2c.html">Inside I2C</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<style>
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;max-width:320px}.grid button,.grid span{min-height:40px;padding:0;border:1.5px solid var(--line);border-radius:4px;display:grid;place-items:center;font-size:15px}
+.grid .win{outline:3px solid var(--hot);outline-offset:-1px}.k3{grid-template-columns:repeat(3,1fr);max-width:150px}.k5{grid-template-columns:repeat(5,1fr);max-width:240px}
+.conv{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:24px 32px;margin-bottom:24px}
+</style>
+<header class="band hero"><div><h1>The NPU runs no programs</h1>
+<p>It is a pipeline for one kind of maths, with hundreds of settings. You write the settings into a list in RAM, and the hardware loads them itself.</p></div></header>
+<section class="band"><div>
+<h2>The one thing it does: multiply and add</h2>
+<p>Most image networks are built from <b>convolutions</b>. A small grid of weights slides over the picture. At each place, nine pixels are multiplied by nine weights and added up. Tap pixels to draw, then pick a filter:</p>
+<div class="row" id="ks" role="group" aria-label="Filter"></div>
+<div class="conv"><div><h3 style="margin-top:0">Picture</h3><div class="grid" id="in"></div></div><div><h3 style="margin-top:0">Weights</h3><div class="grid k3" id="kg"></div><p id="sum" aria-live="polite" style="margin-top:14px"></p></div><div><h3 style="margin-top:0">Result</h3><p>Tap a cell to see its sum.</p><div class="grid k5" id="out"></div></div></div>
+<p>A real network has thousands of these filters, with weights learned from examples. A CPU does a few multiplications per clock. Each of the three NPU cores does over a thousand with 8-bit numbers.</p>
+</div></section>
+<section class="band tint"><div>
+<h2>Inside one core</h2>
+<figure><svg viewBox="0 0 900 200" role="img" aria-label="The PC block loads settings. Data flows from RAM through CNA, CORE and DPU, and back to RAM" fill="currentColor" font-size="15" text-anchor="middle">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="100" width="90" height="70" rx="6"/><rect x="160" y="100" width="170" height="70" rx="6"/><rect x="390" y="100" width="150" height="70" rx="6"/><rect x="600" y="100" width="170" height="70" rx="6"/><rect x="830" y="100" width="69" height="70" rx="6"/><rect x="160" y="10" width="610" height="45" rx="6"/>
+<path d="M91 135h67" marker-end="url(#a)"/><path d="M330 135h58" marker-end="url(#a)"/><path d="M540 135h58" marker-end="url(#a)"/><path d="M770 135h58" marker-end="url(#a)"/><path d="M245 55v43" marker-end="url(#a)"/><path d="M465 55v43" marker-end="url(#a)"/><path d="M685 55v43" marker-end="url(#a)"/></g>
+<text x="46" y="140">RAM</text><text x="245" y="130">CNA</text><text x="245" y="151" font-size="14">loads image, weights</text><text x="465" y="130">CORE</text><text x="465" y="151" font-size="14">multiplies, adds</text><text x="685" y="130">DPU</text><text x="685" y="151" font-size="14">scales, limits, adds</text><text x="864" y="140">RAM</text><text x="465" y="38">PC: reads the command list, writes the settings, starts the others</text></svg>
+<figcaption>PC here does not mean program counter. The Linux driver describes it as the unit that loads register settings and controls the rest.</figcaption></figure>
+<p>Each core has 384 KiB of buffer memory in 12 banks for image and weights. A layer that does not fit is cut into slices, and each slice becomes its own task. A second pipeline end, the PPU, does pooling, which shrinks a picture.</p>
+<h3>Who does what in software</h3>
+<table class="stack"><thead><tr><th>Part</th><th>Job</th></tr></thead><tbody>
+<tr><td><b>Kernel driver</b></td><td>Power, memory, start a list, handle the interrupt. Small: this page shows nearly all of it</td></tr>
+<tr><td><b>User library</b></td><td>Turns a model into command lists. This is the hard part, about 130 settings per layer</td></tr></tbody></table>
+</div></section>
+<section class="band"><div>
+<h2>The command list</h2>
+<p>Every entry is 64 bits and means "write this value to that register". Because the hardware does the writing, the CPU can prepare a whole layer in advance.</p>
+<div class="row"><select id="b" aria-label="Block"><option value="512,CNA,4128">CNA, input size (0x1020)</option><option value="512,CNA,4208">CNA, image address (0x1070)</option><option value="4096,DPU,16416">DPU, output address (0x4020)</option><option value="256,PC,20">PC, length of next list (0x0014)</option></select></div>
+<label>Value <b id="vv"></b><input type="range" id="v" min="0" max="65535" value="224"></label>
+<div class="scroll"><table id="bits"><thead><tr><th>Bits 63 to 48</th><th>Bits 47 to 16</th><th>Bits 15 to 0</th></tr></thead><tbody></tbody></table></div>
+<pre class="cmd"><code><i>// One entry of the command list: "write this value to this register".</i>
+constexpr u32 PC = 0x100, CNA = 0x200, CORE = 0x800, DPU = 0x1000, DPU_RDMA = 0x2000;
+
+constexpr u64 npu_write(u32 block, u16 reg_offset, u32 value) {
+    return u64(block | 1) &lt;&lt; 48 | u64(value) &lt;&lt; 16 | reg_offset;
+}</code></pre>
+<pre class="cmd"><code>struct CmdList {
+    u64* cpu; u32 count = 0;
+    void put(u32 block, u16 reg_offset, u32 value) { cpu[count++] = npu_write(block, reg_offset, value); }
+
+    void finish(u32 enable_mask) {             <i>// which blocks to start, from the driver</i>
+        cpu[count++] = 0;                      <i>// no next list</i>
+        put(PC, 0x0014, 0);
+        cpu[count++] = 0x0041000000000000;     <i>// required marker before the start</i>
+        cpu[count++] = u64(0x81) &lt;&lt; 48 | u64(enable_mask) &lt;&lt; 16 | 0x0008;   <i>// go</i>
+    }
+};
+
+void describe_input(CmdList&amp; l, u32 image_iova, u32 width, u32 height, u32 channels) {
+    l.put(CNA, 0x1020, width &lt;&lt; 16 | height);              <i>// DATA_SIZE0</i>
+    l.put(CNA, 0x1024, (channels - 1) &lt;&lt; 16 | channels);   <i>// DATA_SIZE1</i>
+    l.put(CNA, 0x1070, image_iova);                        <i>// where the image is</i>
+    <i>// ...about 100 more: weights, stride, padding, scaling, output address</i>
+}</code></pre>
+<h3>Start it from the kernel</h3>
+<p>The first few registers are written by the CPU. Then you hand over the address of the list.</p>
+<pre class="cmd"><code>bool npu_run(u32 core, u32 list_iova, u32 count) {
+    const u64 base = 0xFDAB0000 + core * 0x10000ull;
+    auto pc = [&amp;](u32 off) -> volatile u32&amp; { return reg(base, off); };
+    const u32 pointer = 0xE | core &lt;&lt; 28;             <i>// double-buffered registers on</i>
+
+    pc(0x10) = 1;                                     <i>// registers under CPU control</i>
+    reg(base, 0x1004) = pointer;                      <i>// CNA</i>
+    reg(base, 0x3004) = pointer;                      <i>// CORE</i>
+    pc(0x10) = list_iova;                             <i>// 16-byte aligned</i>
+    pc(0x14) = (count + 1) / 2 - 1;                   <i>// the block fetches entries in pairs</i>
+    pc(0x20) = 0x300;                                 <i>// interrupt when output is written</i>
+    pc(0x24) = 0x300;
+    pc(0x30) = 0x7001;                                <i>// one task</i>
+    pc(0x34) = 0;
+    asm volatile("dsb sy");
+    pc(0x08) = 1;                                     <i>// start</i>
+
+    const bool ok = wait_for([&amp;] { return pc(0x2C) &amp; 0x300; }, 500000);
+    pc(0x08) = 0;
+    pc(0x24) = 0x1FFFF;
+    return ok;
+}</code></pre>
+<p>The interrupts for the three cores are 142, 143 and 144. A good first test after power-on is to read register 0 of core 0 at 0xFDAB0000: it holds the hardware version.</p>
+</div></section>
+<section class="band tint"><div>
+<h2 id="iommu">The IOMMU: scattered memory made to look whole</h2>
+<p>The NPU wants one long, unbroken buffer below 4 GiB. Your page allocator gives you 4 KiB pieces from anywhere. An <b>IOMMU</b> sits between the device and RAM and translates every address, as the MMU does for the CPU.</p>
+<p>Rockchip uses its own simple design for the NPU, VOP2 and most video blocks. Type an address to see how it is split:</p>
+<label for="ad">Address the device uses</label><input id="ad" value="0x00403ABC" style="min-height:44px;width:12em;max-width:100%;padding:8px;background:var(--bg);border:1.5px solid var(--ink);border-radius:6px" autocomplete="off" spellcheck="false">
+<p id="adt" aria-live="polite" style="margin-top:12px"></p>
+<pre class="cmd"><code><i>// Rockchip's own small MMU. The VOP2, NPU and video blocks each have one.</i>
+constexpr u32 pack_hi(u64 pa) {                 <i>// address bits 39:32 go into bits 11:4</i>
+    return u32(pa &amp; 0xFFFFF000) | u32(pa >> 32 &amp; 0xF) &lt;&lt; 8 | u32(pa >> 36 &amp; 0xF) &lt;&lt; 4;
+}
+constexpr u32 dir_entry(u64 table_pa) { return pack_hi(table_pa) | 1; }
+constexpr u32 page_entry(u64 pa)      { return pack_hi(pa) | 7; }     <i>// write, read, valid</i>
+
+struct Iommu {
+    u32* dir; u64 dir_pa;                       <i>// 1024 entries, uncached</i>
+
+    <i>// Both levels have 1024 entries: address = dir index : page index : offset</i>
+    void map(u32 iova, u64 pa, u32* table, u64 table_pa) {
+        table[iova >> 12 &amp; 0x3FF] = page_entry(pa);
+        dir[iova >> 22]           = dir_entry(table_pa);
+    }
+
+    void enable(u64 regs) {
+        reg(regs, 0x08) = 6;                    <i>// reset</i>
+        wait_for([&amp;] { return reg(regs, 0x00) == 0; }, 1000);
+        reg(regs, 0x00) = pack_hi(dir_pa);
+        reg(regs, 0x08) = 4;                    <i>// forget old translations</i>
+        reg(regs, 0x1C) = 3;                    <i>// interrupts: page fault, bus error</i>
+        asm volatile("dsb sy");
+        reg(regs, 0x08) = 0;                    <i>// translation on</i>
+    }
+};</code></pre>
+<p>The tables are plain 32-bit words. Physical addresses can need 40 bits, so bits 32 to 39 are folded into the low part of the entry. When a device touches an address you did not map, the IOMMU stops it, raises an interrupt and stores the address at offset 0x0C.</p>
+<table class="stack"><thead><tr><th>Device</th><th>IOMMU registers</th></tr></thead><tbody>
+<tr><td>NPU core 0</td><td>0xFDAB9000 and 0xFDABA000. Program both the same</td></tr>
+<tr><td>VOP2</td><td>0xFDD97E00 and 0xFDD97F00</td></tr></tbody></table>
+<p>You can leave it off. Then devices use physical addresses directly, which is fine for a first test with one unbroken buffer in low memory.</p>
+</div></section>
+<section class="band"><div>
+<h2>When it goes wrong</h2>
+<table class="stack"><thead><tr><th>You see</th><th>Likely cause</th></tr></thead><tbody>
+<tr><td>Version reads 0 or the core freezes</td><td>Power domain, clock, or the NPU supply on I2C1 is off</td></tr>
+<tr><td>Never finishes</td><td>Bad list: wrong length, missing marker, or a size that does not fit the buffer</td></tr>
+<tr><td>IOMMU fault</td><td>An address in the list is not mapped. The fault address tells you which</td></tr>
+<tr><td>Finishes, wrong numbers</td><td>Layout. The NPU stores channels in groups of 16, not pixel by pixel</td></tr></tbody></table>
+<p class="src">Based on Linux's <a href="https://github.com/torvalds/linux/tree/master/drivers/accel/rocket">Rocket driver</a>, its <a href="https://github.com/torvalds/linux/blob/master/drivers/iommu/rockchip-iommu.c">IOMMU driver</a> and Mesa's <a href="https://github.com/chaotic-cx/mesa-mirror/tree/main/src/gallium/drivers/rocket">Rocket library</a>. The code compiles, and I checked the entry formats on a PC. It has not run on a real NPU. For models and speeds, see <a href="npu.html">NPU</a>.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="gpu-inside.html">Back: Inside the GPU</a><a href="nvme.html">Next: Inside PCIe and NVMe</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+const K={'Find edges':[[-1,-1,-1],[-1,8,-1],[-1,-1,-1]],'Blur':[[1,1,1],[1,1,1],[1,1,1]],'Vertical lines':[[-1,0,1],[-2,0,2],[-1,0,1]]};let kn='Find edges',sel=12;
+const P=[...Array(49)].map((_,i)=>{const x=i%7,y=i/7|0;return x>=2&&x<=4&&y>=1&&y<=5?1:0});
+$('ks').innerHTML=Object.keys(K).map(k=>`<button type="button">${k}</button>`).join('');
+function conv(){const k=K[kn];[...$('ks').children].forEach(b=>b.setAttribute('aria-pressed',b.textContent==kn));const sx=sel%5,sy=sel/5|0;
+ $('in').innerHTML=P.map((v,i)=>{const x=i%7,y=i/7|0,w=x>=sx&&x<sx+3&&y>=sy&&y<sy+3;return`<button type="button" data-i="${i}" aria-label="Pixel ${x+1}, ${y+1}" class="${w?'win':''}" style="background:${v?'var(--bar)':'var(--bg)'};color:${v?'#1d130d':'inherit'}">${v}</button>`}).join('');
+ $('kg').innerHTML=k.flat().map(v=>`<span>${v}</span>`).join('');
+ const r=[...Array(25)].map((_,i)=>{let s=0;for(let y=0;y<3;y++)for(let x=0;x<3;x++)s+=k[y][x]*P[((i/5|0)+y)*7+i%5+x];return s}),mx=Math.max(1,...r.map(Math.abs));
+ $('out').innerHTML=r.map((v,i)=>`<button type="button" data-i="${i}" class="${i==sel?'win':''}" style="background:color-mix(in srgb,var(--bar) ${Math.round(Math.max(0,v)/mx*100)}%,var(--bg));color:${v/mx>.5?'#1d130d':'inherit'}">${v}</button>`).join('');
+ const t=[];for(let y=0;y<3;y++)for(let x=0;x<3;x++){const p=P[(sy+y)*7+sx+x];if(p&&k[y][x])t.push(k[y][x])}
+ $('sum').innerHTML=`Outlined cell: ${t.length?t.map((v,i)=>i&&v>=0?'+ '+v:v<0&&i?'− '+-v:v).join(' ')+' = ':''}<b>${r[sel]}</b>`}
+$('ks').onclick=e=>{const b=e.target.closest('button');if(b){kn=b.textContent;conv()}};
+$('in').onclick=e=>{const b=e.target.closest('button');if(b){const i=+b.dataset.i;P[i]^=1;conv();$('in').children[i].focus()}};
+$('out').onclick=e=>{const b=e.target.closest('button');if(b){sel=+b.dataset.i;conv();$('out').children[sel].focus()}};conv();
+const pk=()=>{const [t,n,r]=$('b').value.split(','),v=+$('v').value;$('vv').textContent=`${v} (0x${v.toString(16).toUpperCase()})`;const h=(x,w)=>'0x'+x.toString(16).toUpperCase().padStart(w,'0');const e=BigInt(+t|1)<<48n|BigInt(v)<<16n|BigInt(r);
+ $('bits').tBodies[0].innerHTML=`<tr><td><code>${h(+t|1,4)}</code><br>${n}</td><td><code>${h(v,8)}</code><br>value</td><td><code>${h(+r,4)}</code><br>register</td></tr><tr><td colspan="3">Entry: <code>${h(e,16)}</code></td></tr>`};
+$('b').oninput=$('v').oninput=pk;pk();
+const ad=()=>{const s=$('ad').value.trim(),v=/^(0x)?[0-9a-f]{1,8}$/i.test(s)?parseInt(s.replace(/^0x/i,''),16):NaN;$('adt').innerHTML=isNaN(v)?'Enter up to eight hexadecimal digits.':`Directory entry <b>${Math.floor(v/2**22)}</b>, page entry <b>${v>>>12&1023}</b>, byte <b>${v&4095}</b> inside the page. One directory entry covers 4 MiB.`};$('ad').oninput=ad;ad();
+}
+</script>
+
+</body></html>

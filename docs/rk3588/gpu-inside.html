@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>How the Mali-G610 GPU works inside</title>
+<meta name="claude:search" content="Explains the inside of the Mali-G610 GPU in the RK3588 for kernel developers: tiles, shader cores, the firmware processor, address spaces, command queues and doorbells. Includes a command stream simulator and C++ code from reset to the first GPU program.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="vop2.html">Inside VOP2</a><a href="hdmi.html">Inside HDMI</a><a href="gpu-inside.html" aria-current=page>Inside the GPU</a><a href="npu-inside.html">Inside the NPU</a><a href="nvme.html">Inside PCIe and NVMe</a><a href="i2c.html">Inside I2C</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<style>
+.sim{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px 32px;align-items:start}
+.ring{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:0 0 12px}.ring span{border:1.5px solid var(--line);border-radius:4px;padding:8px 2px;text-align:center;font-size:14px;min-height:40px;overflow:hidden}
+.ring .full{background:var(--bar);color:#1d130d}.ring .now{outline:3px solid var(--hot)}
+#say{min-height:5em}canvas{width:100%;display:block;image-rendering:pixelated;border-radius:6px;background:var(--bg)}
+</style>
+<header class="band hero"><div><h1>The GPU is a second computer</h1>
+<p>It has its own cores, its own memory map and even its own small operating system. Your driver does not draw. It starts that computer, then leaves work in its inbox.</p></div></header>
+<section class="band"><div>
+<h2>The idea</h2>
+<p>A CPU core is one clever worker. A GPU is many simple workers doing the same small job on different data, such as "what colour is this pixel?". The Mali-G610 in this chip has four <b>shader cores</b>, and each one keeps many jobs in flight.</p>
+<figure><svg viewBox="0 0 900 300" role="img" aria-label="The CPU writes commands to RAM and rings a doorbell. The firmware processor assigns queues to the command stream hardware, which feeds the shader cores and tiler. All memory access goes through the GPU MMU" fill="currentColor" font-size="15" text-anchor="middle">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="50" width="130" height="70" rx="6"/><rect x="190" y="10" width="709" height="215" rx="10" stroke-dasharray="6 5"/><rect x="215" y="50" width="150" height="70" rx="6"/><rect x="430" y="50" width="160" height="70" rx="6"/><rect x="655" y="30" width="105" height="45" rx="6"/><rect x="770" y="30" width="105" height="45" rx="6"/><rect x="655" y="85" width="105" height="45" rx="6"/><rect x="770" y="85" width="105" height="45" rx="6"/><rect x="215" y="160" width="660" height="45" rx="6"/><rect x="1" y="250" width="898" height="45" rx="6"/>
+<path d="M131 85h82" marker-end="url(#a)"/><path d="M365 85h63" marker-end="url(#a)"/><path d="M590 85h60" marker-end="url(#a)"/><path d="M66 120v128" marker-end="url(#a)"/><path d="M510 120v38" marker-end="url(#a)"/><path d="M290 120v38" marker-end="url(#a)"/><path d="M765 132v26" marker-end="url(#a)"/><path d="M545 205v43" marker-end="url(#a)"/></g>
+<text x="66" y="82">CPU</text><text x="66" y="102" font-size="14">your driver</text><text x="172" y="75" font-size="14">bell</text><text x="290" y="82">Firmware core</text><text x="290" y="102" font-size="14">chooses queues</text><text x="510" y="82">Command reader</text><text x="510" y="102" font-size="14">runs your queue</text><text x="707" y="58">Core 0</text><text x="822" y="58">Core 1</text><text x="707" y="113">Core 2</text><text x="822" y="113">Core 3</text><text x="545" y="188">GPU MMU and L2 cache</text><text x="450" y="278">Shared RAM: page tables, firmware, queues, shaders, textures, framebuffers</text><text x="110" y="190" font-size="14">commands</text></svg>
+<figcaption>Dashed: inside the GPU at 0xFB000000. Arm calls the firmware core "MCU" and the whole front part "CSF", command stream frontend.</figcaption></figure>
+<div class="two"><div><h3>Shader core</h3><p>Runs small programs called shaders. A vertex shader moves corners of triangles. A fragment shader colours pixels. A compute shader does any calculation.</p>
+<h3>Tiler</h3><p>Sorts triangles by the part of the screen they touch, so each part can be drawn on its own.</p></div>
+<div><h3>MMU</h3><p>Gives each program its own view of memory, like the CPU's MMU. A program cannot read another one's textures.</p>
+<h3>Firmware core</h3><p>A small processor that decides which program's queue runs next. It needs a file from Arm, <code>mali_csffw.bin</code>, that you load at every start.</p></div></div>
+</div></section>
+<section class="band tint"><div>
+<h2>Drawing in tiles</h2>
+<p>RAM is far away and slow, so the GPU never draws straight into it. It takes one small tile, finishes it in fast memory inside the chip, writes it out, and moves on. Press play to watch it.</p>
+<div class="sim"><div><canvas id="cv" width="240" height="136" role="img" aria-label="Triangles being drawn tile by tile"></canvas></div>
+<div><div class="row"><button type="button" id="play">Play</button><button type="button" id="over">Show sorting</button></div><p id="tt" aria-live="polite"></p>
+<p>First the tiler makes a list for every tile: "these triangles touch you". Then the four cores each grab a tile, draw only the triangles on its list, and save the result.</p></div></div>
+</div></section>
+<section class="band"><div>
+<h2>How the CPU gives it work</h2>
+<p>You do not write "draw" into a register. You write instructions for the command reader into a <b>ring buffer</b> in RAM, move a counter forward, and ring a <b>doorbell</b>. Step through the smallest useful program. It adds 1 to a number in memory:</p>
+<div class="row"><button type="button" id="nx">Next step</button><button type="button" id="rs">Start again</button></div>
+<div id="say" aria-live="polite"></div>
+<div class="sim"><div><h3 style="margin-top:0">Ring buffer</h3><div class="ring" id="ring"></div><dl><dt>insert</dt><dd id="ins" class="out"></dd><dt>extract</dt><dd id="ext" class="out"></dd></dl></div>
+<div><h3 style="margin-top:0">Command reader</h3><dl><dt>registers 0, 1</dt><dd id="r0"></dd><dt>registers 2, 3</dt><dd id="r2"></dd></dl><h3>Memory at 0x10000000</h3><p class="big" id="mem"></p></div></div>
+<p>The space between <code>extract</code> and <code>insert</code> is work that is not finished. Both numbers only grow. The place in the buffer is the number modulo the size, so there is never confusion about empty or full.</p>
+<h3>Build your own instruction</h3>
+<div class="row"><select id="op" aria-label="Instruction"><option value="m">Load a value into a register pair</option><option value="s">Add a register pair to memory</option><option value="w">Wait for earlier work</option></select></div>
+<label>First register, or address register <b id="av"></b><input type="range" id="ar" min="0" max="30" step="2" value="4"></label>
+<label><span id="bn"></span> <b id="bv"></b><input type="range" id="br" min="0" max="255" value="42"></label>
+<p id="enc" aria-live="polite"></p>
+<pre class="cmd"><code>namespace cs {
+    <i>// 64-bit instructions. The top byte is the operation.</i>
+    constexpr u64 mov48(u32 r, u64 v)    { return 1ull &lt;&lt; 56 | u64(r) &lt;&lt; 48 | (v &amp; 0xFFFFFFFFFFFF); }
+    constexpr u64 mov32(u32 r, u32 v)    { return 2ull &lt;&lt; 56 | u64(r) &lt;&lt; 48 | v; }
+    constexpr u64 wait(u32 slots)        { return 3ull &lt;&lt; 56 | u64(slots) &lt;&lt; 16; }
+    constexpr u64 sync_add64(u32 addr, u32 val) {
+        return 51ull &lt;&lt; 56 | u64(addr) &lt;&lt; 40 | u64(val) &lt;&lt; 32 | 1;
+    }
+    constexpr u64 nop = 0;
+}</code></pre>
+</div></section>
+<section class="band tint"><div>
+<h2>Queues, groups and slots</h2>
+<dl><dt>Stream</dt><dd>One ring buffer. A program often has separate ones for geometry, pixels and compute.</dd>
+<dt>Group</dt><dd>Up to 32 streams of one program that share an address space and are scheduled together.</dd>
+<dt>Slot</dt><dd>A place where a group can be active. There are only a few, so with many programs your scheduler swaps groups in and out, as it does with threads on a core.</dd>
+<dt>Address space</dt><dd>One set of page tables. Number 0 belongs to the firmware.</dd></dl>
+<h3>Talking to the firmware: toggle bits</h3>
+<p>CPU and firmware share a page of memory. For each request there are two copies of a bit: yours is <code>req</code>, the firmware's is <code>ack</code>. <b>Different means "please do it". Equal means "done".</b> So you flip a bit to ask, and wait until both match again. No bit ever needs clearing, and neither side writes the other's word.</p>
+<pre class="cmd"><code><i>// Ask for something by making the bit differ from the answer...</i>
+void request(volatile u32&amp; req, const volatile u32&amp; ack, u32 bits) {
+    req = (req &amp; ~bits) | ((ack ^ bits) &amp; bits);
+}
+<i>// ...and it is finished when both sides are equal again.</i>
+bool answered(const volatile u32&amp; req, const volatile u32&amp; ack, u32 bits) {
+    return wait_for([&amp;] { return ((req ^ ack) &amp; bits) == 0; }, 100000);
+}</code></pre>
+</div></section>
+<section class="band"><div>
+<h2>Code: from power-on to the first program</h2>
+<p>Before this, the GPU needs its voltage (<code>vdd_gpu_s0</code> on the main power chip), its power domain and three clocks. The <a href="workbench.html">workbench</a> lists them. Linux's board file marks the supply as already on at boot.</p>
+<h3>1. Is it there?</h3>
+<pre class="cmd"><code>constexpr u64 GPU = 0xFB000000;
+inline volatile u32&amp; gpu(u32 off) { return reg(GPU, off); }
+inline void gpu64(u32 off, u64 v) { gpu(off) = u32(v); gpu(off + 4) = u32(v >> 32); }
+
+bool gpu_identify() {
+    const u32 id = gpu(0x000);
+    const u32 arch_major = id >> 28;              <i>// 10 means Valhall with firmware</i>
+    const u32 arch_minor = id >> 24 &amp; 0xF;        <i>// 8 on this chip: picks the firmware file</i>
+    const u32 cores = gpu(0x100);                 <i>// one bit per shader core</i>
+    return arch_major == 10 &amp;&amp; arch_minor == 8 &amp;&amp; cores != 0;
+}</code></pre>
+<h3>2. Reset and switch on the cache</h3>
+<pre class="cmd"><code>bool gpu_reset_and_l2() {
+    gpu(0x24) = 1u &lt;&lt; 8;                          <i>// forget old "reset completed"</i>
+    gpu(0x30) = 0x101;                            <i>// command: soft reset</i>
+    if (!wait_for([] { return gpu(0x20) &amp; 1u &lt;&lt; 8; }, 100000)) return false;
+
+    gpu(0x304) = 31;                              <i>// not coherent with the CPU caches</i>
+    gpu(0x1A0) = 1;                               <i>// power on the L2 cache</i>
+    return wait_for([] { return gpu(0x160) &amp; 1; }, 20000);
+}</code></pre>
+<h3>3. Address spaces</h3>
+<p>Good news for a kernel author: the page tables use the same format as the CPU's. You can reuse your page table code. Only a few attribute bits differ, and the GPU has its own cache-type table instead of the CPU's MAIR register.</p>
+<pre class="cmd"><code>constexpr u32 AS(u32 n) { return 0x2400 + n * 0x40; }   <i>// address space n</i>
+enum GpuProt : u64 {                                    <i>// bits of a page table entry</i>
+    UNCACHED = 0u &lt;&lt; 2, CACHED = 1u &lt;&lt; 2,               <i>// index into MEMATTR below</i>
+    READONLY = 1u &lt;&lt; 7, NOEXEC = 3ull &lt;&lt; 53,
+};
+
+<i>// Page tables have the same shape as the CPU's: 4 levels, 512 entries, 4 KiB pages.</i>
+u64 make_page(u64 pa, u64 prot) {
+    const u64 share = (prot &amp; CACHED) ? 3u &lt;&lt; 8 : 2u &lt;&lt; 8;
+    return pa | prot | share | 1u &lt;&lt; 11 | 1u &lt;&lt; 10 | 1u &lt;&lt; 6 | 3;
+}
+
+bool as_command(u32 n, u32 cmd) {
+    auto idle = [n] { return !(gpu(AS(n) + 0x28) &amp; 1); };
+    if (!wait_for(idle, 100000)) return false;
+    gpu(AS(n) + 0x18) = cmd;
+    return wait_for(idle, 100000);
+}
+
+bool as_enable(u32 n, u64 root_table_pa) {
+    gpu64(AS(n) + 0x00, root_table_pa);
+    gpu64(AS(n) + 0x08, 0x8F4C);                  <i>// 0: uncached, 1: write-back</i>
+    gpu64(AS(n) + 0x30, 6u                        <i>// 4 KiB pages, arm64 format</i>
+                      | (55 - 48) &lt;&lt; 6            <i>// 48-bit addresses</i>
+                      | 1u &lt;&lt; 24);                <i>// read the tables uncached</i>
+    return as_command(n, 1);                      <i>// 1 = update</i>
+}
+
+<i>// Around every change to tables that are already in use:</i>
+bool as_begin(u32 n, u64 va, u32 bits) {          <i>// covers 2^bits bytes, bits >= 15</i>
+    gpu64(AS(n) + 0x10, (va >> bits &lt;&lt; bits) | (bits - 1));
+    return as_command(n, 2);                      <i>// 2 = lock: users of this range wait</i>
+}
+bool as_end(u32 n) {
+    gpu(0x24) = 1u &lt;&lt; 17;
+    gpu(0x30) = 0x3304;                           <i>// flush L2 and shader caches</i>
+    return wait_for([] { return gpu(0x20) &amp; 1u &lt;&lt; 17; }, 100000)
+        &amp;&amp; as_command(n, 3);                      <i>// 3 = unlock</i>
+}</code></pre>
+<h3>4. Load the firmware</h3>
+<p>The file is a list of memory sections, much like an ELF program. I ran this loader on the real <a href="https://gitlab.com/kernel-firmware/linux-firmware/-/tree/main/arm/mali/arch10.8">arch10.8 file</a>. It found these seven:</p>
+<table class="stack"><thead><tr><th>GPU address</th><th>Size</th><th>Access</th><th>Cached</th></tr></thead><tbody>
+<tr><td>0x00000000</td><td>64 KiB</td><td>read</td><td>yes</td></tr><tr><td>0x00400000</td><td>64 KiB</td><td>read</td><td>yes</td></tr><tr><td>0x00410000</td><td>64 KiB</td><td>read</td><td>yes</td></tr><tr><td>0x00800000</td><td>128 KiB</td><td>read, execute</td><td>yes</td></tr><tr><td>0x01000000</td><td>256 KiB</td><td>read</td><td>yes</td></tr><tr><td>0x02000000</td><td>256 KiB</td><td>read, write</td><td>yes</td></tr><tr><td><b>0x04000000</b></td><td>64 KiB</td><td>read, write</td><td><b>no</b>: shared with the CPU</td></tr></tbody></table>
+<pre class="cmd"><code>struct FwHeader { u32 magic; u8 minor, major; u16 pad; u32 hash, pad2, size; };
+struct FwSection { u32 head, flags, va_start, va_end, data_start, data_end; };
+
+<i>// map() is yours: allocate pages, map them for the GPU at va, return a CPU pointer.</i>
+template &lt;class Map> bool load_firmware(const u8* file, u64 file_size, Map map) {
+    const auto* h = reinterpret_cast&lt;const FwHeader*>(file);
+    if (h->magic != 0xC3F13A6E || h->major != 0 || h->size > file_size) return false;
+
+    for (u32 off = sizeof(FwHeader); off &lt; h->size; ) {
+        const auto* s = reinterpret_cast&lt;const FwSection*>(file + off);
+        const u32 type = s->head &amp; 0xFF, len = s->head >> 8 &amp; 0xFF;
+        if (len == 0) return false;
+        off += len;
+        if (type != 0) continue;                         <i>// not a memory section</i>
+        if (s->flags &amp; 1u &lt;&lt; 5) continue;                <i>// protected mode: not needed</i>
+
+        const u32 size = s->va_end - s->va_start, data = s->data_end - s->data_start;
+        if (size == 0) continue;
+        if (data > size || s->data_end > file_size) return false;
+
+        u64 prot = (s->flags >> 3 &amp; 3) == 1 ? CACHED : UNCACHED;
+        if (!(s->flags &amp; 2)) prot |= READONLY;
+        if (!(s->flags &amp; 4)) prot |= NOEXEC;
+        u8* dst = map(s->va_start, size, prot);
+        for (u32 i = 0; i &lt; data; i++) dst[i] = file[s->data_start + i];
+        if (s->flags &amp; 1u &lt;&lt; 31) for (u32 i = data; i &lt; size; i++) dst[i] = 0;
+        <i>// Now clean these pages from the CPU cache: the GPU cannot see it.</i>
+    }
+    return true;
+}</code></pre>
+<h3>5. Start it</h3>
+<p>Point address space 0 at the firmware's page tables, then let the core run. It answers with an interrupt.</p>
+<pre class="cmd"><code>bool mcu_start() {
+    gpu(0x1004) = ~0u;                             <i>// clear old job interrupts</i>
+    gpu(0x1008) = ~0u;                             <i>// and allow new ones</i>
+    gpu(0x700)  = 2;                               <i>// MCU: run, restart by itself when needed</i>
+    return wait_for([] { return gpu(0x1000) &amp; 1u &lt;&lt; 31; }, 1000000);   <i>// "I am alive"</i>
+}</code></pre>
+<h3>6. Find the shared structures</h3>
+<p>The firmware writes a table at the start of the shared section. It says how many groups and streams exist, and where each request and answer area is. Never assume these addresses.</p>
+<pre class="cmd"><code>struct GlobalControl { u32 version, features, input_va, output_va, groups, group_stride; };
+struct GroupControl  { u32 features, input_va, output_va, suspend_size, protm_size,
+                           streams, stream_stride; };
+struct StreamControl { u32 features, input_va, output_va; };
+
+struct GlobalIn { volatile u32 req, ack_irq_mask, doorbell_req, r1, progress_timer, poweroff_timer;
+                  volatile u64 core_en_mask; u32 r2[24]; volatile u32 idle_timer; };
+struct GroupIn  { volatile u32 req, ack_irq_mask, doorbell_req, cs_irq_ack; u32 r1[4];
+                  volatile u64 allow_compute, allow_fragment; volatile u32 allow_other, endpoint_req;
+                  volatile u64 endpoint_req2, suspend_buf, protm_suspend_buf; volatile u32 config; };
+struct StreamIn { volatile u32 req, config, r1, ack_irq_mask; volatile u64 ring_base;
+                  volatile u32 ring_size, r2; volatile u64 heap_start, heap_end,
+                  ring_input, ring_output; };
+struct Out      { volatile u32 ack, r1, doorbell_ack; };        <i>// first words of every output</i>
+
+struct Shared {                       <i>// the 0x04000000 section, as the CPU sees it</i>
+    u8* cpu;
+    template &lt;class T> T* at(u32 off) { return reinterpret_cast&lt;T*>(cpu + off); }
+    template &lt;class T> T* va(u32 mcu_va) { return at&lt;T>(mcu_va - 0x04000000); }
+
+    GlobalControl* global() { return at&lt;GlobalControl>(0); }
+    GroupControl* group(u32 g) { return at&lt;GroupControl>(0x1000 + g * global()->group_stride); }
+    StreamControl* stream(u32 g, u32 s) {
+        return at&lt;StreamControl>(0x1000 + g * global()->group_stride
+                                 + 0x40 + s * group(g)->stream_stride);
+    }
+};
+
+inline void ring_doorbell(u32 n) {
+    asm volatile("dsb sy");
+    gpu(0x80000 + n * 0x10000) = 1;
+}</code></pre>
+<pre class="cmd"><code>bool firmware_configure(Shared&amp; sh) {
+    auto* in  = sh.va&lt;GlobalIn>(sh.global()->input_va);
+    auto* out = sh.va&lt;Out>(sh.global()->output_va);
+    in->core_en_mask   = gpu(0x100);              <i>// use every shader core</i>
+    in->poweroff_timer = 235;                     <i>// idle cores off after 10 ms (235 x 1024 / 24 MHz)</i>
+    in->progress_timer = 5 * 500 * 1024;          <i>// give up on work that never moves</i>
+    in->ack_irq_mask   = 1u &lt;&lt; 1 | 1u &lt;&lt; 2 | 1u &lt;&lt; 3 | 1u &lt;&lt; 8;
+    const u32 bits = 1u &lt;&lt; 1 | 1u &lt;&lt; 2 | 1u &lt;&lt; 3; <i>// apply: progress, cores, power-off</i>
+    request(in->req, out->ack, bits);
+    ring_doorbell(0);                             <i>// doorbell 0 is the firmware itself</i>
+    return answered(in->req, out->ack, bits);
+}</code></pre>
+<h3>7. Start a group with one stream</h3>
+<p>One easy mistake: the ring buffer uses an address from the <i>program's</i> address space, but the page with insert and extract is mapped in the <i>firmware's</i>.</p>
+<pre class="cmd"><code>struct QueueAddrs { u64 ring_gpu_va; u32 ring_size; u32 in_mcu_va, out_mcu_va; };
+
+bool group_start(Shared&amp; sh, u32 g, u32 address_space, const QueueAddrs&amp; q, u64 suspend_va,
+                 u64 protm_suspend_va) {
+    auto* s = sh.va&lt;StreamIn>(sh.stream(g, 0)->input_va);
+    s->ring_base    = q.ring_gpu_va;                  <i>// address in the program's own space</i>
+    s->ring_size    = q.ring_size;
+    s->ring_input   = q.in_mcu_va;                    <i>// these two in the firmware's space</i>
+    s->ring_output  = q.out_mcu_va;
+    s->config       = 1 | (g + 1) &lt;&lt; 8;               <i>// priority, doorbell number</i>
+    s->ack_irq_mask = ~0u;
+    s->req          = (s->req &amp; ~7u) | 1 | 1u &lt;&lt; 8 | 1u &lt;&lt; 10;   <i>// start, report when idle</i>
+
+    auto* in  = sh.va&lt;GroupIn>(sh.group(g)->input_va);
+    auto* out = sh.va&lt;Out>(sh.group(g)->output_va);
+    const u32 cores = gpu(0x100);
+    in->allow_compute = cores;
+    in->allow_fragment = cores;
+    in->allow_other = 1;                              <i>// the tiler</i>
+    in->endpoint_req = 4 | 4u &lt;&lt; 8 | 1u &lt;&lt; 16 | 1u &lt;&lt; 28;
+    in->config = address_space;
+    in->suspend_buf = suspend_va;                     <i>// room to save state, size from firmware</i>
+    in->protm_suspend_buf = protm_suspend_va;
+    in->ack_irq_mask = ~0u;
+    in->doorbell_req = out->doorbell_ack ^ 1;         <i>// look at stream 0</i>
+
+    in->req = (in->req &amp; ~7u) | 1;                    <i>// group state: start</i>
+    in->req = (in->req &amp; ~(1u &lt;&lt; 4)) | ((out->ack ^ 1u &lt;&lt; 4) &amp; 1u &lt;&lt; 4);  <i>// new core settings</i>
+
+    auto* gin = sh.va&lt;GlobalIn>(sh.global()->input_va);
+    auto* gout = sh.va&lt;Out>(sh.global()->output_va);
+    gin->doorbell_req = gout->doorbell_ack ^ 1u &lt;&lt; g;  <i>// look at group g</i>
+    ring_doorbell(0);
+    return wait_for([&amp;] { return (out->ack &amp; 7) == 1; }, 100000);
+}</code></pre>
+<h3>8. Send work</h3>
+<pre class="cmd"><code>struct RingIn  { volatile u64 insert, extract; };    <i>// CPU writes, GPU reads</i>
+struct RingOut { volatile u64 extract; volatile u32 active; };
+
+struct Queue {
+    u64* ring; u32 size;                  <i>// CPU view, size in bytes (4 KiB to 64 KiB)</i>
+    RingIn* in; RingOut* out;
+    u32 doorbell;
+
+    void submit(const u64 (&amp;code)[8]) {   <i>// one cache line at a time</i>
+        const u64 pos = in->insert;
+        while (pos + 64 - out->extract > size) { }           <i>// full: wait for the GPU</i>
+        for (u32 i = 0; i &lt; 8; i++) ring[(pos % size) / 8 + i] = code[i];
+        asm volatile("dsb sy");           <i>// instructions before the new position</i>
+        in->insert = pos + 64;            <i>// positions only grow, they never wrap</i>
+        ring_doorbell(doorbell);
+    }
+};</code></pre>
+<pre class="cmd"><code><i>// The first GPU program: add 1 to a number in memory.</i>
+bool gpu_hello(Queue&amp; q, u64 counter_gpu_va, const volatile u64&amp; counter_cpu) {
+    const u64 before = counter_cpu;
+    q.submit({ cs::mov48(0, counter_gpu_va),    <i>// registers 0 and 1 = address</i>
+               cs::mov48(2, 1),                 <i>// registers 2 and 3 = 1</i>
+               cs::sync_add64(0, 2),            <i>// *address += 1, tell the CPU</i>
+               cs::nop, cs::nop, cs::nop, cs::nop, cs::nop });
+    return wait_for([&amp;] { return counter_cpu == before + 1; }, 100000);
+}</code></pre>
+<div class="note"><p><b>If the counter goes from 0 to 1, your GPU driver works.</b> Memory mapping, firmware, scheduling, queue and doorbell have all done their part. Everything after this is more of the same.</p></div>
+</div></section>
+<section class="band tint"><div>
+<h2>And a triangle?</h2>
+<p>That is a second, larger project. The kernel part above stays the same, but someone must produce:</p>
+<ul><li><b>Shader code</b> in the GPU's own instruction set, normally from a compiler</li>
+<li><b>Descriptors</b>: small structures for the framebuffer, textures and shader inputs</li>
+<li><b>Tiler memory</b>: a heap for the triangle lists, which can grow while drawing</li>
+<li><b>Commands</b>: <code>RUN_IDVS</code> (opcode 6) for geometry and <code>RUN_FRAGMENT</code> (opcode 7) for pixels, with a wait between them</li></ul>
+<p>On Linux, the kernel driver Panthor does the first part and the library Mesa does all of this. The realistic way is to offer the same system calls as Panthor and port Mesa. A smaller step is a compute shader that you compile on a PC and store as bytes.</p>
+<h2 style="margin-top:32px">When it goes wrong</h2>
+<table class="stack"><thead><tr><th>You see</th><th>Look at</th></tr></thead><tbody>
+<tr><td>Core freezes at the first read</td><td>Power domain, clocks or voltage</td></tr>
+<tr><td>Firmware does not answer</td><td><code>MCU_STATUS</code> at 0x704: 3 means it crashed. Then check for an MMU fault</td></tr>
+<tr><td>MMU fault</td><td>Interrupt state at 0x2000, reason at 0x241C and address at 0x2420 for space 0. Add 0x40 per space</td></tr>
+<tr><td>Fault at an address you did map</td><td>Page tables still in the CPU cache, or a wrong attribute</td></tr>
+<tr><td>Group starts, nothing runs</td><td>Doorbell number, insert value, or the insert page mapped in the wrong space</td></tr>
+<tr><td>Work done, but old data on the CPU</td><td>Invalidate the CPU cache before reading, or map uncached</td></tr></tbody></table>
+<p class="src">Based on Linux's <a href="https://github.com/torvalds/linux/tree/master/drivers/gpu/drm/panthor">Panthor driver</a> and Mesa's <a href="https://github.com/chaotic-cx/mesa-mirror/blob/main/src/panfrost/genxml/v10.xml">instruction definitions</a>. The code compiles. I tested the firmware loader on the real file, and the queue code against a small stand-in for the firmware that I wrote on a PC. None of it has run on a real GPU. For the Vulkan side, see <a href="gpu.html">GPU and Vulkan</a>.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="hdmi.html">Back: Inside HDMI</a><a href="npu-inside.html">Next: Inside the NPU</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+// Tile demo
+const cx=$('cv').getContext('2d'),T=17,NX=15,NY=8,TR=[[[20,120],[110,12],[165,125],'#ff7d2b'],[[90,30],[225,20],[200,110],'#1f3fd0'],[[60,95],[150,60],[140,132],'#0b8f6a']];
+const ins=(p,t)=>{const s=(a,b)=>(p[0]-b[0])*(a[1]-b[1])-(a[0]-b[0])*(p[1]-b[1]);const a=s(t[0],t[1]),b=s(t[1],t[2]),c=s(t[2],t[0]);return(a>=0&&b>=0&&c>=0)||(a<=0&&b<=0&&c<=0)};
+const px=[];for(let i=0;i<NX*NY;i++){const l=new Set,q=[];for(let y=0;y<T;y++)for(let x=0;x<16;x++){const X=i%NX*16+x,Y=(i/NX|0)*T+y;let c=null;TR.forEach((t,k)=>{if(ins([X,Y],t)){l.add(k);c=t[3]}});if(c)q.push([X,Y,c])}px.push([l.size,q])}
+let done=0,tm=0,sort=false;
+function paint(){const st=getComputedStyle(document.body);cx.fillStyle=st.getPropertyValue('--bg');cx.fillStyle=st.backgroundColor;cx.fillRect(0,0,240,136);
+ px.forEach(([n,q],i)=>{const x=i%NX*16,y=(i/NX|0)*T;if(i<done)q.forEach(p=>{cx.fillStyle=p[2];cx.fillRect(p[0],p[1],1,1)});
+ if(sort){cx.fillStyle=`rgba(255,125,43,${n*.28})`;cx.fillRect(x,y,16,T)}
+ cx.strokeStyle='rgba(128,110,100,.45)';cx.lineWidth=.5;cx.strokeRect(x+.25,y+.25,16,T);
+ if(tm&&i>=done&&i<done+4){cx.strokeStyle='#1f3fd0';cx.lineWidth=2;cx.strokeRect(x+1,y+1,14,T-2)}});
+ $('tt').textContent=sort?'Darker tiles have more triangles on their list. Empty ones cost almost nothing.':`${Math.min(done,120)} of 120 tiles finished. The blue frames are the four cores.`}
+$('play').onclick=()=>{if(tm){clearInterval(tm);tm=0;$('play').textContent='Play';return paint()}sort=false;$('over').setAttribute('aria-pressed',false);if(done>=120)done=0;$('play').textContent='Pause';tm=setInterval(()=>{done+=4;if(done>=120){clearInterval(tm);tm=0;$('play').textContent='Play again'}paint()},140);paint()};
+$('over').onclick=()=>{sort=!sort;$('over').setAttribute('aria-pressed',sort);paint()};done=60;paint();
+// Command stream stepper
+const I=['MOV r0','MOV r2','ADD','nop','nop','nop','nop','nop'];
+const S=[['The queue is empty. Both counters are equal, so the GPU is idle.',{f:0,i:0,e:0}],
+['The CPU writes eight instructions of 8 bytes each. Together they fill one 64-byte cache line. The GPU does not know yet.',{f:1,i:0,e:0}],
+['The CPU runs a <code>dsb</code> barrier so the instructions are really in RAM. Then it raises <b>insert</b> to 64.',{f:1,i:64,e:0}],
+['The CPU writes 1 to the doorbell register. The GPU wakes up and compares insert with extract: there is work.',{f:1,i:64,e:0,n:0}],
+['MOV puts the address into registers 0 and 1. They are 32 bits each, so an address needs two.',{f:1,i:64,e:8,n:0,a:1}],
+['MOV puts the number 1 into registers 2 and 3.',{f:1,i:64,e:16,n:1,a:1,b:1}],
+['ADD reads memory, adds and writes back in one go, then tells the CPU that a counter changed.',{f:1,i:64,e:24,n:2,a:1,b:1,m:1}],
+['The rest are empty instructions. <b>extract</b> reaches insert, and the GPU goes idle. The CPU may use this space again.',{f:0,i:64,e:64,a:1,b:1,m:1}]];let k=0;
+const step=()=>{const [t,o]=S[k];$('say').innerHTML=`<p><b>Step ${k+1} of ${S.length}.</b> ${t}</p>`;$('ring').innerHTML=I.map((x,i)=>`<span class="${o.f?'full':''} ${o.n===i?'now':''}">${o.f?x:''}</span>`).join('');$('ins').textContent=o.i;$('ext').textContent=o.e;$('r0').textContent=o.a?'0x10000000':'empty';$('r2').textContent=o.b?'1':'empty';$('mem').textContent=o.m?1:0;$('nx').disabled=k==S.length-1};
+$('nx').onclick=()=>{k++;step()};$('rs').onclick=()=>{k=0;step()};step();
+// Instruction encoder
+const enc=()=>{const o=$('op').value,a=+$('ar').value,b=+$('br').value;$('ar').disabled=o=='w';
+ $('bn').textContent=o=='m'?'Value':o=='s'?'Register with the value':'Waiting slots, one bit each';const r=o=='s'?b%31&~1:b;$('av').textContent=o=='w'?'not used':a;$('bv').textContent=o=='w'?'0b'+(b).toString(2).padStart(8,'0'):r;
+ const v=o=='m'?1n<<56n|BigInt(a)<<48n|BigInt(b):o=='s'?51n<<56n|BigInt(a)<<40n|BigInt(r)<<32n|1n:3n<<56n|BigInt(b)<<16n;
+ $('enc').innerHTML=`<code class="big" style="font-size:24px">0x${v.toString(16).toUpperCase().padStart(16,'0')}</code> The first two digits are the operation: ${o=='m'?'0x01 is MOV48':o=='s'?'0x33 is SYNC_ADD64':'0x03 is WAIT'}.`};
+for(const i of ['op','ar','br'])$(i).oninput=enc;enc();
+}
+</script>
+
+</body></html>

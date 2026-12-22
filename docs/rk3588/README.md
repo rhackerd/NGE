@@ -39,6 +39,19 @@ The Orange Pi 5 Plus is built around Rockchip's RK3588: four Cortex-A76 cores, f
 | [`kernel-drivers.html`](kernel-drivers.html) | Clocks, resets, power, pins, GPIO, SCMI, SD card, display | |
 | [`workbench.html`](workbench.html) | Exact registers for 22 devices and every pin | Device, pin, address and crash lookup |
 
+### How the big blocks work, with code
+
+| Page | Contents | Interactive part |
+|---|---|---|
+| [`vop2.html`](vop2.html) | Windows, layers, timing, shadow registers, page flips | Move windows and read the register values |
+| [`hdmi.html`](hdmi.html) | Hot plug, EDID, PHY start-up, first picture | Pixel encoder |
+| [`gpu-inside.html`](gpu-inside.html) | Tiles, firmware, address spaces, queues, first GPU program | Tile renderer, queue stepper, instruction builder |
+| [`npu-inside.html`](npu-inside.html) | Pipeline, command lists, IOMMU | Convolution, list entry builder |
+| [`nvme.html`](nvme.html) | PCIe link, address windows, complete NVMe driver | Queue stepper |
+| [`i2c.html`](i2c.html) | The bus bit by bit, reading the clock chip | Signal viewer, speed calculator |
+
+All code on these pages compiles. The NVMe driver was also run in QEMU. The rest has only been tested in parts on a PC.
+
 Background, mostly from the Linux side: [board and pins](board.html), [boot chain](boot.html), [CPU](cpu-memory.html), [GPU](gpu.html), [NPU](npu.html), [video](media.html), [setup](software.html), [sources](sources.html).
 
 Researched December 2026 from the Linux, U-Boot and Trusted Firmware source code. Nothing has been run on a real board.

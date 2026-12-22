@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>How the I2C controller works on the RK3588</title>
+<meta name="claude:search" content="Explains the I2C bus signal by signal and how the RK3588 I2C controller reads a chip register. Includes an interactive view of a transfer, a clock divider calculator and C++ code that reads the time from the clock chip on the Orange Pi 5 Plus.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="vop2.html">Inside VOP2</a><a href="hdmi.html">Inside HDMI</a><a href="gpu-inside.html">Inside the GPU</a><a href="npu-inside.html">Inside the NPU</a><a href="nvme.html">Inside PCIe and NVMe</a><a href="i2c.html" aria-current=page>Inside I2C</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<header class="band hero"><div><h1>I2C: two wires, many chips</h1>
+<p>The clock chip, voltage regulators, USB-C and audio chips all hang on I2C buses. It is slow, simple and forgiving, which makes it the best bus to learn on.</p></div></header>
+<section class="band"><div>
+<h2>The idea</h2>
+<p>One wire carries the clock (SCL), the other the data (SDA). The chip that starts is the controller. It calls an address, and only the chip with that address answers. Both wires are pulled high by resistors, and everybody may only pull them low. So nothing can short-circuit, and a missing chip simply reads as "nobody pulled".</p>
+<h3>Reading the seconds from the clock chip</h3>
+<p>This is what goes over the wire. Click a part:</p>
+<div class="row" id="parts"></div>
+<figure class="sm"><svg id="w" viewBox="0 0 720 150" role="img" aria-label="Clock and data signals for the chosen part"></svg></figure>
+<div id="pt" aria-live="polite" style="min-height:5.5em"></div>
+<p>Data changes only while the clock is low. The two exceptions are START and STOP, which is how everyone can tell them apart from data.</p>
+</div></section>
+<section class="band tint"><div>
+<h2>What the hardware does for you</h2>
+<p>You could wiggle two GPIO pins and do all this in software. The controller does it alone. In mode 1 it even handles the whole sequence above from three register values:</p>
+<table class="stack"><thead><tr><th>Register</th><th>Offset</th><th>Purpose</th></tr></thead><tbody>
+<tr><td>CON</td><td>0x00</td><td>Enable (bit 0), mode (2:1), START (3), STOP (4), refuse after last byte (5), stop if no answer (6)</td></tr>
+<tr><td>CLKDIV</td><td>0x04</td><td>Bus speed. High time in the upper half, low time in the lower</td></tr>
+<tr><td>MRXADDR</td><td>0x08</td><td>Chip address, shifted left by one. Bit 24 says "use this"</td></tr>
+<tr><td>MRXRADDR</td><td>0x0C</td><td>Register inside the chip. Bit 24 again</td></tr>
+<tr><td>MRXCNT</td><td>0x14</td><td>How many bytes to read, up to 32. <b>Writing it starts the read</b></td></tr>
+<tr><td>IPD</td><td>0x1C</td><td>What happened: START sent (4), read finished (3), STOP sent (5), nobody answered (6). Write 1 to clear</td></tr>
+<tr><td>RXDATA</td><td>0x200</td><td>The bytes, four per word, first byte lowest</td></tr></tbody></table>
+<h3>Bus speed</h3>
+<label>Bus speed <b id="kv"></b><input type="range" id="k" min="50" max="400" step="10" value="100"></label>
+<label>Input clock <b id="cv"></b><input type="range" id="c" min="24" max="200" step="1" value="200"></label>
+<p id="dv" aria-live="polite"></p>
+</div></section>
+<section class="band"><div>
+<h2>Code: read any chip</h2>
+<pre class="cmd"><code>constexpr u64 I2C6 = 0xFEC80000;
+
+void i2c_init(u64 i2c, u32 clock_hz, u32 bus_hz) {
+    <i>// One bus period is 8 * ((low + 1) + (high + 1)) input clocks.</i>
+    const u32 total = (clock_hz + 8 * bus_hz - 1) / (8 * bus_hz);
+    const u32 low = (total + 1) / 2, high = total - low;
+    reg(i2c, 0x04) = (high - 1) &lt;&lt; 16 | (low - 1);
+}
+
+<i>// Write a register number, then read n bytes (1 to 32). The hardware does both parts.</i>
+bool i2c_read(u64 i2c, u8 chip, u8 chip_reg, u8* out, u32 n) {
+    auto wait_flag = [&amp;](u32 bit) {
+        const bool ok = wait_for([&amp;] { return reg(i2c, 0x1C) &amp; (1u &lt;&lt; bit | 1u &lt;&lt; 6); }, 50000);
+        const bool nak = reg(i2c, 0x1C) &amp; 1u &lt;&lt; 6;
+        reg(i2c, 0x1C) = 1u &lt;&lt; bit;
+        return ok &amp;&amp; !nak;
+    };
+    const u32 on = 1u | 1u &lt;&lt; 1 | 1u &lt;&lt; 6;             <i>// enable, mode 1, stop if no answer</i>
+    reg(i2c, 0x1C) = 0x7F;                             <i>// clear old flags</i>
+    reg(i2c, 0x08) = u32(chip) &lt;&lt; 1 | 1u &lt;&lt; 24;        <i>// who (bit 24: this byte is valid)</i>
+    reg(i2c, 0x0C) = chip_reg | 1u &lt;&lt; 24;              <i>// which register</i>
+
+    reg(i2c, 0x00) = on | 1u &lt;&lt; 3;                     <i>// START</i>
+    bool ok = wait_flag(4);
+    if (ok) {
+        reg(i2c, 0x00) = on | 1u &lt;&lt; 5;                 <i>// refuse more after the last byte</i>
+        reg(i2c, 0x14) = n;                            <i>// this write starts the transfer</i>
+        ok = wait_flag(3);
+        for (u32 i = 0; ok &amp;&amp; i &lt; n; i++) out[i] = reg(i2c, 0x200 + (i &amp; ~3u)) >> (8 * (i &amp; 3));
+    }
+    reg(i2c, 0x00) = on | 1u &lt;&lt; 4;                     <i>// STOP, also after an error</i>
+    wait_flag(5);
+    reg(i2c, 0x00) = 0;
+    return ok;
+}</code></pre>
+<h2 style="margin-top:32px">Code: what time is it?</h2>
+<p>The HYM8563 clock chip sits on I2C6 at address 0x51. It stores time as two decimal digits per byte: 59 seconds is 0x59, not 0x3B. If bit 7 of the seconds is set, the chip lost power and the time is not valid. That is normal on a board without a clock battery.</p>
+<pre class="cmd"><code>constexpr u32 from_bcd(u8 v) { return (v >> 4) * 10 + (v &amp; 15); }   <i>// 0x59 means 59</i>
+
+bool rtc_time(u32&amp; h, u32&amp; m, u32&amp; s) {
+    u8 t[3];
+    if (!i2c_read(I2C6, 0x51, 2, t, 3)) return false;
+    if (t[0] &amp; 0x80) return false;                     <i>// the clock lost power</i>
+    s = from_bcd(t[0] &amp; 0x7F);
+    m = from_bcd(t[1] &amp; 0x7F);
+    h = from_bcd(t[2] &amp; 0x3F);
+    return true;
+}</code></pre>
+<p>Before you call it: select function 9 for pins GPIO0_D0 and GPIO0_C7, and open the two clock gates. The <a href="workbench.html">workbench</a> gives the values for <code>i2c6</code>.</p>
+<h2 style="margin-top:32px">Chips to try next</h2>
+<table class="stack"><thead><tr><th>Chip</th><th>Bus, address</th><th>Safe?</th></tr></thead><tbody>
+<tr><td>HYM8563 clock</td><td>I2C6, 0x51</td><td>Yes, reading and writing</td></tr>
+<tr><td>FUSB302 USB-C</td><td>I2C6, 0x22</td><td>Reading is safe. Register 1 is the chip version</td></tr>
+<tr><td>ES8388 audio</td><td>I2C7, 0x11</td><td>Yes</td></tr>
+<tr><td>RK8602, RK8603 voltage</td><td>I2C0, 0x42 and 0x43</td><td><b>Read only.</b> They set the CPU voltage</td></tr></tbody></table>
+<h2 style="margin-top:32px">When it goes wrong</h2>
+<table class="stack"><thead><tr><th>You see</th><th>Likely cause</th></tr></thead><tbody>
+<tr><td>START never finishes</td><td>Clock gate closed, or a wire is held low</td></tr>
+<tr><td>Nobody answers (bit 6)</td><td>Wrong pins, wrong bus, or the address was not shifted left</td></tr>
+<tr><td>Always 0xFF</td><td>Nobody drives the wire: pins not switched to I2C</td></tr>
+<tr><td>Works once, then hangs</td><td>No STOP after an error, or old flags not cleared</td></tr></tbody></table>
+<p class="src">Based on Linux's <a href="https://github.com/torvalds/linux/blob/master/drivers/i2c/busses/i2c-rk3x.c">i2c-rk3x.c</a> and <a href="https://github.com/torvalds/linux/blob/master/drivers/rtc/rtc-hym8563.c">rtc-hym8563.c</a>. Linux also fine-tunes signal edges for faster speeds, which this version leaves out. The code compiles but has not run on a real board. The SD card, another good early driver, is explained on the <a href="kernel-drivers.html#sd">drivers page</a>.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="nvme.html">Back: Inside PCIe and NVMe</a><a href="workbench.html">Next: Workbench</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+const P=[['START','S','Data falls while the clock is high. Every chip on the bus starts to listen.'],
+['0x51, write',0xA2,'The chip address 0x51 moved left by one, giving 0xA2. The last bit, 0, means write. In the ninth clock the clock chip pulls the wire low: "I am here".',0],
+['Register 2',0x02,'The number of the register we want. Register 2 holds the seconds.',0],
+['START again','S','A second START without a STOP. It keeps the bus, so nobody can come in between.'],
+['0x51, read',0xA3,'The same address with the last bit 1, meaning read. From now on the clock chip drives the data wire.',0],
+['Data 0x59',0x59,'The chip sends the byte. We leave the ninth bit high, which means "enough, thanks".',1],
+['STOP','P','Data rises while the clock is high. The bus is free.']];
+$('parts').innerHTML=P.map((p,i)=>`<button type="button" data-i="${i}">${p[0]}</button>`).join('');
+const go=n=>{const [l,v,t,ack]=P[n];[...$('parts').children].forEach((b,i)=>b.setAttribute('aria-pressed',i==n));let c='',d='',x='';
+ if(typeof v=='string'){c='M90 50V20H630';d=v=='S'?'M90 80H360V110H630':'M90 110H360V80H630';x='<text x="360" y="142" text-anchor="middle" fill="currentColor" font-size="16">'+(v=='S'?'falls':'rises')+' while the clock is high</text>'}
+ else{const b=[...Array(8)].map((_,i)=>v>>(7-i)&1).concat(ack);const w=70;c='M80 50';d=`M80 ${b[0]?80:110}`;b.forEach((q,i)=>{const X=80+i*w;c+=`H${X+18}V20H${X+52}V50H${X+w}`;d+=`V${q?80:110}H${X+w}`;x+=`<text x="${X+35}" y="142" text-anchor="middle" fill="currentColor" font-size="16">${i==8?(q?'no ack':'ack'):q}</text>`})}
+ $('w').innerHTML=`<text x="5" y="40" fill="currentColor" font-size="16">SCL</text><text x="5" y="100" fill="currentColor" font-size="16">SDA</text><path d="${c}" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="${d}" fill="none" stroke="var(--hot)" stroke-width="3.5"/>${x}`;$('pt').innerHTML=`<p>${t}</p>`};
+$('parts').onclick=e=>{const b=e.target.closest('button');b&&go(+b.dataset.i)};go(1);
+const div=()=>{const b=+$('k').value*1e3,c=+$('c').value*1e6,t=Math.ceil(c/8/b),l=Math.ceil(t/2),h=t-l;$('kv').textContent=b/1e3+' kHz';$('cv').textContent=c/1e6+' MHz';$('dv').innerHTML=`CLKDIV = <code>0x${((h-1)*65536+l-1).toString(16).toUpperCase().padStart(8,'0')}</code>. Real speed: <b>${(c/8/t/1e3).toFixed(1)} kHz</b>. One byte takes about ${(9e6/(c/8/t)).toFixed(0)} µs.`};$('k').oninput=$('c').oninput=div;div();
+}
+</script>
+
+</body></html>

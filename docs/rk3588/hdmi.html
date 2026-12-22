@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>How HDMI output works on the RK3588</title>
+<meta name="claude:search" content="Explains how the RK3588 sends pixels over HDMI: hot plug, reading the monitor's EDID data, TMDS encoding, the PHY and its PLL. Includes an interactive TMDS encoder and C++ code for reading EDID and starting the PHY.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="vop2.html">Inside VOP2</a><a href="hdmi.html" aria-current=page>Inside HDMI</a><a href="gpu-inside.html">Inside the GPU</a><a href="npu-inside.html">Inside the NPU</a><a href="nvme.html">Inside PCIe and NVMe</a><a href="i2c.html">Inside I2C</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<header class="band hero"><div><h1>HDMI: from pixels to volts</h1>
+<p>VOP2 makes a stream of pixels inside the chip. The HDMI controller packs it, and the PHY turns it into fast electrical signals on the cable.</p></div></header>
+<section class="band"><div>
+<h2>Two blocks, two jobs</h2>
+<table class="stack"><thead><tr><th>Block</th><th>Address (first port)</th><th>Job</th><th>Think of it as</th></tr></thead><tbody>
+<tr><td><b>Controller</b></td><td>0xFDE80000</td><td>Talks to the monitor, adds sound and information, encodes pixels</td><td>The translator</td></tr>
+<tr><td><b>PHY</b></td><td>0xFED60000</td><td>Makes the fast clock and drives the wires</td><td>The loudspeaker</td></tr></tbody></table>
+<p>The controller is a Synopsys design used in other chips too. The PHY is Samsung's and needs about 200 tuning values. The second HDMI port is the same again at 0xFDEA0000 and 0xFED70000.</p>
+<h2 style="margin-top:32px">What happens when you plug in a monitor</h2>
+<ol class="steps"><li><b>Hot plug.</b> The monitor pulls one wire high. You read it at 0xFD58C384, bit 16.</li>
+<li><b>EDID.</b> You read a 128-byte description from the monitor over a slow I2C bus. It lists the modes it can show.</li>
+<li><b>PLL.</b> The PHY makes a clock for the mode you chose. VOP2 uses the same clock, so both stay in step.</li>
+<li><b>Lanes.</b> The PHY switches on four pairs of wires: red, green, blue and clock.</li>
+<li><b>Pixels.</b> VOP2 starts, and the monitor locks on to the signal.</li></ol>
+</div></section>
+<section class="band tint"><div>
+<h2>Try it: how one byte travels</h2>
+<p>Long cables dislike long runs of the same bit. So HDMI sends each 8-bit colour as 10 bits, chosen to have few changes and as many ones as zeros over time. This is called <b>TMDS</b>. Move the slider and watch the code change.</p>
+<label>Colour value <b id="cv" class="out"></b><input type="range" id="c" min="0" max="255" value="96"></label>
+<figure class="sm"><svg id="wave" viewBox="0 0 700 150" role="img" aria-label="Bits on the wire"></svg></figure>
+<div id="ct" aria-live="polite"></div>
+<p>Three colours of 10 bits each give a line rate of ten times the pixel clock: 1.485 billion bits per second on each pair for 1080p at 60 Hz. The controller does this encoding for you.</p>
+</div></section>
+<section class="band"><div>
+<h2>Code: ask the monitor what it wants</h2>
+<p>The controller has its own small I2C engine for this, separate from the chip's normal I2C blocks.</p>
+<pre class="cmd"><code>constexpr u64 HDMI0 = 0xFDE80000;
+inline volatile u32&amp; hdmi(u32 off) { return reg(HDMI0, off); }
+
+void hdmi_init(u32 ref_clock_hz) {
+    hdmi(0x80) = ref_clock_hz;            <i>// rate of CLK_HDMITX0_REF: its idea of time</i>
+    hdmi(0xEC) = 1;                       <i>// reset the small I2C engine</i>
+    hdmi(0xE4) = 0x085C085C;              <i>// I2C bus speed</i>
+    hdmi(0xF4) &amp;= ~1u;                    <i>// normal, not fast mode</i>
+    hdmi(0x3028) = 1u &lt;&lt; 0 | 1u &lt;&lt; 2;     <i>// clear old "done" and "no answer" flags</i>
+}
+
+<i>// The monitor's data sits in a small memory chip at I2C address 0x50.</i>
+bool read_edid(u8 out[128]) {
+    for (u32 i = 0; i &lt; 128; i++) {
+        hdmi(0x3028) = 1u &lt;&lt; 0 | 1u &lt;&lt; 2;
+        u32 c = hdmi(0xF4) &amp; ~(0x7Fu &lt;&lt; 5 | 0xFFu &lt;&lt; 12 | 0x1E);
+        c |= 0x50 &lt;&lt; 5 | i &lt;&lt; 12;
+        hdmi(0xF4) = c;
+        hdmi(0xF4) = c | 1u &lt;&lt; 2;         <i>// go: read one byte</i>
+        if (!wait_for([] { return hdmi(0x3020) &amp; 5; }, 100000)) return false;
+        if (hdmi(0x3020) &amp; 1u &lt;&lt; 2) return false;      <i>// nobody answered</i>
+        out[i] = hdmi(0x10C) &amp; 0xFF;
+        hdmi(0xF4) = c;
+    }
+    u8 sum = 0;
+    for (u32 i = 0; i &lt; 128; i++) sum += out[i];
+    return sum == 0 &amp;&amp; out[0] == 0x00 &amp;&amp; out[1] == 0xFF;   <i>// all 128 bytes add up to 0</i>
+}</code></pre>
+<p>Bytes 54 to 71 hold the preferred mode, packed tightly to save space. This function turns them into the <code>Mode</code> that <a href="vop2.html">VOP2</a> needs:</p>
+<pre class="cmd"><code><i>// Bytes 54 to 71 describe the mode the monitor likes best.</i>
+Mode edid_preferred(const u8* e) {
+    const u8* d = e + 54;
+    const u16 hblank = d[3] | (d[4] &amp; 0x0F) &lt;&lt; 8, vblank = d[6] | (d[7] &amp; 0x0F) &lt;&lt; 8;
+    const u16 hfront = d[8] | (d[11] &amp; 0xC0) &lt;&lt; 2,  hsync = d[9] | (d[11] &amp; 0x30) &lt;&lt; 4;
+    const u16 vfront = d[10] >> 4 | (d[11] &amp; 0x0C) &lt;&lt; 2;
+    const u16 vsync  = (d[10] &amp; 0x0F) | (d[11] &amp; 0x03) &lt;&lt; 4;
+    Mode m{};
+    m.pixel_khz   = (d[0] | d[1] &lt;&lt; 8) * 10;
+    m.w           = d[2] | (d[4] &amp; 0xF0) &lt;&lt; 4;
+    m.hsync_start = m.w + hfront;
+    m.hsync_end   = m.hsync_start + hsync;
+    m.htotal      = m.w + hblank;
+    m.h           = d[5] | (d[7] &amp; 0xF0) &lt;&lt; 4;
+    m.vsync_start = m.h + vfront;
+    m.vsync_end   = m.vsync_start + vsync;
+    m.vtotal      = m.h + vblank;
+    return m;
+}</code></pre>
+</div></section>
+<section class="band tint"><div>
+<h2>Code: start the PHY</h2>
+<p>The PHY contains a <b>PLL</b>, a circuit that makes a fast clock from the slow 24 MHz crystal. It multiplies, compares the result with the original, and corrects itself until both fit. Then it is "locked".</p>
+<p>The order matters, because each part needs the one before it: reference voltage, digital logic, PLL, output lanes.</p>
+<pre class="cmd"><code>constexpr u64 PHY = 0xFED60000, PHY_GRF = 0xFD5E0000;
+struct RegVal { u16 off; u8 val; };
+void reset(const char* name, bool hold);          <i>// yours: bits in the CRU</i>
+void write_all(const RegVal* list, u32 n);        <i>// yours: loop over a table</i>
+
+<i>// Tables to copy from phy-rockchip-samsung-hdptx.c. They hold no logic, only values.</i>
+extern const RegVal common_cmn[], tmds_cmn[], sideband[], lntop_low[], common_lane[], tmds_lane[];
+extern const u32 n_common_cmn, n_tmds_cmn, n_sideband, n_lntop_low, n_common_lane, n_tmds_lane;
+void write_pll_dividers(u32 khz);                 <i>// rk_hdptx_tmds_ropll_cmn_config()</i>
+
+bool phy_start(u32 khz) {
+    auto status = [] { return reg(PHY_GRF, 0x80); };
+
+    <i>// 1. Stop everything</i>
+    reset("apb", true);  delay_us(20);  reset("apb", false);
+    reset("lane", true); reset("cmn", true); reset("init", true);
+    reg(PHY_GRF, 0) = masked(7u &lt;&lt; 5, 0);          <i>// PLL, bias and band gap off</i>
+
+    <i>// 2. Describe the clock we want</i>
+    write_all(common_cmn, n_common_cmn);
+    write_all(tmds_cmn, n_tmds_cmn);
+    write_pll_dividers(khz);
+
+    <i>// 3. Wake it in order: reference voltage, digital part, PLL</i>
+    reg(PHY_GRF, 0) = masked(3u &lt;&lt; 5, 3u &lt;&lt; 5);  delay_us(10);
+    reset("init", false);                        delay_us(10);
+    reg(PHY_GRF, 0) = masked(1u &lt;&lt; 7, 1u &lt;&lt; 7);  delay_us(10);
+    reset("cmn", false);
+    if (!wait_for([&amp;] { return status() &amp; 1u &lt;&lt; 2; }, 400)) return false;
+
+    <i>// 4. Set up the four output lanes and release them</i>
+    write_all(sideband, n_sideband);
+    reg(PHY, 0x0800) = 0x06;                       <i>// LNTOP 0200</i>
+    write_all(lntop_low, n_lntop_low);             <i>// rates up to 340 MHz</i>
+    reg(PHY, 0x0818) = 0x07;                       <i>// LNTOP 0206</i>
+    write_all(common_lane, n_common_lane);
+    write_all(tmds_lane, n_tmds_lane);
+    reset("lane", false);
+    reg(PHY, 0x081C) = 0x0F;                       <i>// LNTOP 0207: all four lanes on</i>
+    return wait_for([&amp;] { return (status() &amp; 0xA) == 0xA; }, 5000);  <i>// locked and ready</i>
+}</code></pre>
+<p>For 1080p at 60 Hz, Linux uses these divider values: mdiv 123, pdiv 1, refdiv 1, sdiv 3, plus a small fraction to hit 148.5 MHz exactly. You do not need to understand the tuning tables. They come from the chip's designers, and nobody outside can derive them.</p>
+</div></section>
+<section class="band"><div>
+<h2>Code: the first picture</h2>
+<p>Begin in <b>DVI mode</b>. HDMI without extras is the same signal as the older DVI: no sound, no information packets. That removes many things that can go wrong.</p>
+<pre class="cmd"><code>bool hdmi_enable(const Mode&amp; m) {
+    reg(VO1_GRF, 0x0C)    = masked(0x2E00, 0x2E00);        <i>// DDC pins and mode</i>
+    reg(VO1_GRF, 0x0C)    = masked(0x00FF, 0);             <i>// 8 bits per colour, RGB</i>
+    reg(VO1_GRF, 0x24)    = masked(1u &lt;&lt; 10, 1u &lt;&lt; 10);
+    reg(0xFD58C000, 0x31C) = masked(3u &lt;&lt; 12, 3u &lt;&lt; 12);   <i>// hot plug inputs on</i>
+
+    if (!(reg(0xFD58C000, 0x384) &amp; 1u &lt;&lt; 16)) return false;   <i>// no monitor connected</i>
+    if (!phy_start(m.pixel_khz)) return false;
+
+    hdmi(0x8E0) |= 1u &lt;&lt; 0;        <i>// no copy protection</i>
+    hdmi(0x968) |= 1u &lt;&lt; 4;        <i>// DVI mode: only pixels, no sound or info packets</i>
+    return true;
+}</code></pre>
+<p>The full order is then: HDMI power and clocks, <code>hdmi_init</code>, <code>read_edid</code>, <code>hdmi_enable</code>, select the PHY clock for port 0, and <code>display_start</code> from the <a href="vop2.html">VOP2 page</a>.</p>
+<p>The board also has a switch for the newer FRL signalling. Keep GPIO4_B1 and GPIO4_B2 high to stay in normal TMDS mode.</p>
+<h2 style="margin-top:32px">When it goes wrong</h2>
+<table class="stack"><thead><tr><th>You see</th><th>Likely cause</th></tr></thead><tbody>
+<tr><td>Hot plug bit never set</td><td>Input not enabled at 0xFD58C31C, or the pin is not set to HDMI</td></tr>
+<tr><td>EDID gives "no answer"</td><td>DDC pins not selected, or the monitor is asleep</td></tr>
+<tr><td>EDID checksum wrong</td><td>Bus too fast: check the reference clock you passed in</td></tr>
+<tr><td>PLL clock never ready</td><td>Reset order, a missing table, or the 24 MHz clock is off</td></tr>
+<tr><td>Locked, but "no signal"</td><td>VOP2 is not running, or not routed to this port</td></tr>
+<tr><td>Picture, but no sound</td><td>Expected in DVI mode. Sound needs HDMI mode and information packets</td></tr></tbody></table>
+<p class="src">Based on Linux's <a href="https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/bridge/synopsys/dw-hdmi-qp.c">dw-hdmi-qp.c</a>, <a href="https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/rockchip/dw_hdmi_qp-rockchip.c">dw_hdmi_qp-rockchip.c</a> and <a href="https://github.com/torvalds/linux/blob/master/drivers/phy/rockchip/phy-rockchip-samsung-hdptx.c">phy-rockchip-samsung-hdptx.c</a>. The code compiles, and the EDID decoder was tested with a standard 1080p entry. None of it has run on a real board.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="vop2.html">Back: Inside VOP2</a><a href="gpu-inside.html">Next: Inside the GPU</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+function tmds(v){const d=[...Array(8)].map((_,i)=>v>>i&1),n=d.reduce((a,b)=>a+b),x=n>4||(n==4&&!d[0]),q=[d[0]];
+ for(let i=1;i<8;i++)q[i]=x?1-(q[i-1]^d[i]):q[i-1]^d[i];q[8]=x?0:1;
+ const inv=!q[8]; // first pixel after a pause: running balance is 0
+ return{d,x,out:[...q.slice(0,8).map(b=>inv?1-b:b),q[8],inv?1:0]}}
+const go=()=>{const v=+$('c').value,t=tmds(v),bits=t.d.slice().reverse().join('');$('cv').textContent=`${v} (${bits})`;
+ let p='',s='';t.out.forEach((b,i)=>{const x=5+i*69,y=b?25:95;p+=(i?'V':`M${x} `)+y+`H${x+69}`;s+=`<text x="${x+34}" y="132" text-anchor="middle" font-size="18" fill="currentColor">${b}</text>`});
+ $('wave').innerHTML=`<path d="${p}" fill="none" stroke="var(--hot)" stroke-width="4"/>${s}`;
+ const ch=a=>a.slice(1).filter((b,i)=>b!=a[i]).length;
+ $('ct').innerHTML=`<p>First bit on the left. The original byte changes level <b>${ch(t.d)}</b> times, the coded one <b>${ch(t.out.slice(0,8))}</b> times in its first 8 bits. Bit 9 says how it was coded (${t.x?'XNOR':'XOR'}), bit 10 whether it was flipped to balance ones and zeros.</p>`};
+$('c').oninput=go;go();
+}
+</script>
+
+</body></html>

@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
 </head><body>
-<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html" aria-current=page>Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html" aria-current=page>Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="vop2.html">Inside VOP2</a><a href="hdmi.html">Inside HDMI</a><a href="gpu-inside.html">Inside the GPU</a><a href="npu-inside.html">Inside the NPU</a><a href="nvme.html">Inside PCIe and NVMe</a><a href="i2c.html">Inside I2C</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
 <style>
 .path{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}.path button{flex:1 1 130px;text-align:start;font-weight:600}
 #lt{min-height:6.5em}
@@ -37,7 +37,9 @@
 <p>Effort is my estimate for a first working version in a small kernel, not a measurement.</p>
 </div></section>
 <section class="band tint"><div>
-<h2>Chips on the board</h2>
+<h2>How the big blocks work</h2>
+<p>These pages open up one block each, with something to try and commented C++ code: <a href="vop2.html">VOP2 display engine</a>, <a href="hdmi.html">HDMI</a>, <a href="gpu-inside.html">GPU</a>, <a href="npu-inside.html">NPU and IOMMU</a>, <a href="nvme.html">PCIe and NVMe</a>, <a href="i2c.html">I2C</a>.</p>
+<h2 style="margin-top:36px">Chips on the board</h2>
 <p>These sit outside the RK3588, so you need the bus driver first. Each has its own datasheet.</p>
 <table class="stack"><thead><tr><th>Chip</th><th>Job</th><th>Connected to</th><th>Interrupt or control pin</th></tr></thead><tbody>
 <tr><td>RK806</td><td>Main power chip</td><td>SPI2, chip select 0, 1 MHz</td><td>GPIO0_A7, active low</td></tr>

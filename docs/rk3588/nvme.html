@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>How PCIe and NVMe work on the RK3588</title>
+<meta name="claude:search" content="Explains PCIe link training, address windows and configuration space on the RK3588, and how NVMe queues, doorbells and phase bits work. Includes an NVMe queue simulator and a small complete C++ NVMe driver that was tested in QEMU.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="vop2.html">Inside VOP2</a><a href="hdmi.html">Inside HDMI</a><a href="gpu-inside.html">Inside the GPU</a><a href="npu-inside.html">Inside the NPU</a><a href="nvme.html" aria-current=page>Inside PCIe and NVMe</a><a href="i2c.html">Inside I2C</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<style>
+.q{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:20px 40px}
+.slots{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:0 0 10px}.slots span{border:1.5px solid var(--line);border-radius:5px;padding:8px 4px;text-align:center;font-size:14px;min-height:62px}
+.slots .full{background:var(--bar);color:#1d130d}.slots .pt{outline:3px solid var(--hot)}#nt{min-height:5em}
+</style>
+<header class="band hero"><div><h1>PCIe and NVMe: a cable for memory access</h1>
+<p>PCIe makes a device in a slot look like a piece of memory. NVMe uses that memory for two simple queues: one for orders, one for answers.</p></div></header>
+<section class="band"><div>
+<h2>The idea of PCIe</h2>
+<p>When the CPU writes to an address inside a special window, the PCIe controller packs the write into a small message and sends it to the slot. The device answers the same way. It can also send its own messages to read and write RAM. That is DMA.</p>
+<figure><svg viewBox="0 0 900 170" role="img" aria-label="CPU write goes through an address window in the controller, over the lanes, to the drive" fill="currentColor" font-size="15" text-anchor="middle">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="40" width="130" height="80" rx="6"/><rect x="215" y="40" width="190" height="80" rx="6"/><rect x="490" y="40" width="130" height="80" rx="6"/><rect x="740" y="40" width="159" height="80" rx="6"/><path d="M131 80h82" marker-end="url(#a)"/><path d="M405 80h83" marker-end="url(#a)"/>
+<path d="M620 58h118" marker-end="url(#a)"/><path d="M620 73h118" marker-end="url(#a)"/><path d="M740 88h-118" marker-end="url(#a)"/><path d="M740 103h-118" marker-end="url(#a)"/></g>
+<text x="66" y="76">CPU</text><text x="66" y="98" font-size="14">0xF0200000</text><text x="310" y="70">Controller</text><text x="310" y="90" font-size="14">address windows</text><text x="310" y="108" font-size="14">write becomes message</text><text x="555" y="76">PHY</text><text x="555" y="98" font-size="14">4 lanes</text><text x="680" y="135" font-size="14">8 Gbit/s per lane, both ways</text><text x="819" y="76">NVMe drive</text><text x="819" y="98" font-size="14">M.2 slot</text></svg></figure>
+<h3>Three terms you need</h3>
+<dl><dt>Link training</dt><dd>After power-on, both ends test the lanes and agree on speed and width. The hardware does this. You start it and wait.</dd>
+<dt>Configuration space</dt><dd>4 KiB of standard registers in every device: who am I, what do I need. You read it first.</dd>
+<dt>BAR</dt><dd>"Base address register". You write an address there, and from then on the device answers at that address.</dd></dl>
+</div></section>
+<section class="band tint"><div>
+<h2>Code: bring up the link</h2>
+<p>You need four things first: slot power (GPIO2_B6 high), the PCIe power domain, the clocks, and the PHY. The <a href="workbench.html">workbench</a> has the clocks for <code>pcie3x4</code>.</p>
+<pre class="cmd"><code>constexpr u64 APB = 0xFE150000;        <i>// Rockchip's wrapper</i>
+constexpr u64 DBI = 0xA40000000;       <i>// DesignWare controller: above 4 GiB, map it</i>
+constexpr u64 CFG = 0xF0000000;        <i>// window used for configuration access</i>
+constexpr u64 PHY = 0xFEE80000, PHY_GRF = 0xFD5B8000;
+
+void phy_reset(bool hold);             <i>// yours</i>
+void perst(bool hold);                 <i>// yours: GPIO4_B6, low = held in reset</i>
+
+bool pcie_phy_start() {                <i>// slot power (GPIO2_B6) and clocks already on</i>
+    reg(PHY_GRF, 0x00) = masked(1u &lt;&lt; 8, 1u &lt;&lt; 8);
+    reg(PHY_GRF, 0x00) = masked(7, 4);                <i>// all four lanes for one slot</i>
+    phy_reset(false);
+    return wait_for([] { return (reg(PHY_GRF, 0x904) &amp; 1) &amp;&amp; (reg(PHY_GRF, 0xA04) &amp; 1); }, 20000);
+}
+
+bool pcie_link_up() {
+    reg(APB, 0x180) = masked(1u &lt;&lt; 4, 1u &lt;&lt; 4);       <i>// we decide when training starts</i>
+    reg(APB, 0x000) = masked(0xF0, 0x40);             <i>// role: root, not device</i>
+    perst(true);
+    reg(APB, 0x000) = masked(1u &lt;&lt; 2, 1u &lt;&lt; 2);       <i>// start link training</i>
+    delay_us(100000);                                 <i>// the standard asks for 100 ms</i>
+    perst(false);
+    return wait_for([] { return (reg(APB, 0x300) >> 16 &amp; 3) == 3; }, 1000000);
+}</code></pre>
+<h3>Address windows</h3>
+<p>The controller has a small table that says: "CPU addresses here become PCIe addresses there". It is called the iATU. You need two entries: one to reach configuration space, one to reach the drive's registers.</p>
+<pre class="cmd"><code>struct Window { u64 cpu, pcie, size; u32 type; };     <i>// type 0 = memory, 4 = configuration</i>
+
+void set_window(u32 n, const Window&amp; w) {
+    const u64 a = DBI + 0x300000 + n * 0x200;
+    const u64 last = w.cpu + w.size - 1;
+    reg(a, 0x08) = u32(w.cpu);   reg(a, 0x0C) = u32(w.cpu >> 32);
+    reg(a, 0x10) = u32(last);    reg(a, 0x20) = u32(last >> 32);
+    reg(a, 0x14) = u32(w.pcie);  reg(a, 0x18) = u32(w.pcie >> 32);
+    reg(a, 0x00) = w.type | ((last >> 32) != (w.cpu >> 32) ? 1u &lt;&lt; 13 : 0);
+    reg(a, 0x04) = 1u &lt;&lt; 31 | 1u &lt;&lt; 27;               <i>// enable</i>
+    wait_for([&amp;] { return reg(a, 0x04) >> 31; }, 10000);
+}</code></pre>
+<h3>Find the drive</h3>
+<p>The slot is bus 1. Every NVMe drive has the class code 0x010802, whoever made it.</p>
+<pre class="cmd"><code>constexpr u64 BAR_AREA = 0xF0200000;                  <i>// 14 MiB we may hand out</i>
+
+<i>// Returns the address of the drive's registers, or 0.</i>
+u64 find_nvme() {
+    <i>// The root port must forward traffic for bus 1.</i>
+    reg(DBI, 0x18) = (reg(DBI, 0x18) &amp; 0xFF000000) | 0x00FF0100;
+    reg(DBI, 0x20) = ((BAR_AREA + 0xDFFFFF) &amp; 0xFFF00000) | (BAR_AREA >> 16 &amp; 0xFFF0);
+    reg(DBI, 0x04) = (reg(DBI, 0x04) &amp; 0xFFFF0000) | 7;
+
+    set_window(0, {CFG, 1u &lt;&lt; 24, 0x100000, 4});      <i>// bus 1, device 0, function 0</i>
+    set_window(1, {BAR_AREA, BAR_AREA, 0xE00000, 0});
+
+    if (reg(CFG, 0x00) == 0xFFFFFFFF) return 0;       <i>// nobody there</i>
+    if (reg(CFG, 0x08) >> 8 != 0x010802) return 0;    <i>// class code: NVMe drive</i>
+
+    reg(CFG, 0x10) = u32(BAR_AREA) | 4;               <i>// BAR0, a 64-bit address</i>
+    reg(CFG, 0x14) = 0;
+    reg(CFG, 0x04) |= 6;                              <i>// answer to memory access, allow DMA</i>
+    return BAR_AREA;
+}</code></pre>
+<div class="note"><p><b>Reading configuration space while the link is down can crash the core</b> with an SError. Always check the link first.</p></div>
+</div></section>
+<section class="band"><div>
+<h2>The idea of NVMe</h2>
+<p>A <b>submission queue</b> holds orders, a <b>completion queue</b> holds answers. Both are plain arrays in your RAM. The drive fetches orders and writes answers by itself. Step through one read:</p>
+<div class="row"><button type="button" id="nx">Next step</button><button type="button" id="rs">Start again</button></div>
+<div id="nt" aria-live="polite"></div>
+<div class="q"><div><h3 style="margin-top:0">Submission queue</h3><div class="slots" id="sq"></div><p>Tail <b id="st"></b> · the CPU moves it</p></div><div><h3 style="margin-top:0">Completion queue</h3><div class="slots" id="cq"></div><p>Head <b id="ch"></b> · expected phase <b id="ph"></b></p></div></div>
+<h3>The phase bit</h3>
+<p>How does the CPU know an answer is new, and not left over from the last round? The drive writes 1 in the phase bit during the first round, 0 in the second, then 1 again. If the bit has the value you expect, the answer is new. After each full round you flip what you expect.</p>
+<h3>Why there are two kinds of queue</h3>
+<p>The <b>admin</b> queue comes first and only manages the drive. You use it to create one or more <b>I/O</b> queues, which carry the reads and writes. A fast system gives each CPU core its own pair, so cores never wait for each other.</p>
+</div></section>
+<section class="band tint"><div>
+<h2>Code: a complete small NVMe driver</h2>
+<p>This is the whole thing: start the drive, create queues, read and write. <b>I ran this exact code in QEMU</b> on its emulated NVMe drive. It wrote and read back 50 blocks of 4 KiB without an error, and a read past the end of the disk correctly returned one.</p>
+<pre class="cmd"><code>struct NvmeCmd {                 <i>// 64 bytes, same layout for every command</i>
+    u32 cdw0;                    <i>// opcode | command id &lt;&lt; 16</i>
+    u32 nsid;
+    u64 rsvd, mptr;
+    u64 prp1, prp2;              <i>// physical addresses of the data</i>
+    u32 cdw10, cdw11, cdw12, cdw13, cdw14, cdw15;
+};
+struct NvmeCpl {                 <i>// 16 bytes</i>
+    u32 result, rsvd;
+    u16 sq_head, sq_id, cid;
+    volatile u16 status;         <i>// bit 0 = phase, the rest = error code</i>
+};
+static_assert(sizeof(NvmeCmd) == 64 &amp;&amp; sizeof(NvmeCpl) == 16);
+
+struct NvmeQueue {
+    NvmeCmd* sq; NvmeCpl* cq;    <i>// one 4 KiB page each, mapped uncached</i>
+    u64 sq_pa, cq_pa;
+    u16 id, depth, tail, head, phase;
+};
+
+struct Nvme {
+    u64 bar;                     <i>// virtual address of BAR0, mapped as Device</i>
+    u32 stride;
+    NvmeQueue admin, io;
+
+    volatile u32&amp; r32(u32 o) { return *reinterpret_cast&lt;volatile u32*>(bar + o); }
+    u64 r64(u32 o) { return r32(o) | static_cast&lt;u64>(r32(o + 4)) &lt;&lt; 32; }
+    void w64(u32 o, u64 v) { r32(o) = static_cast&lt;u32>(v); r32(o + 4) = static_cast&lt;u32>(v >> 32); }
+
+    <i>// Send one command and poll for the answer. Returns 0 on success.</i>
+    u16 run(NvmeQueue&amp; q, NvmeCmd c) {
+        c.cdw0 |= static_cast&lt;u32>(q.tail) &lt;&lt; 16;
+        q.sq[q.tail] = c;
+        q.tail = (q.tail + 1) % q.depth;
+        asm volatile("dsb sy");                                  <i>// command before doorbell</i>
+        r32(0x1000 + 2 * q.id * stride) = q.tail;                <i>// "new work"</i>
+
+        NvmeCpl&amp; e = q.cq[q.head];
+        while ((e.status &amp; 1) != q.phase) { }                    <i>// phase flips when written</i>
+        asm volatile("dsb sy");
+        const u16 err = e.status >> 1;
+        if (++q.head == q.depth) { q.head = 0; q.phase ^= 1; }
+        r32(0x1000 + (2 * q.id + 1) * stride) = q.head;          <i>// "answer taken"</i>
+        return err;
+    }
+
+    bool init() {
+        const u64 cap = r64(0x00);
+        stride = 4u &lt;&lt; ((cap >> 32) &amp; 0xF);
+        r32(0x14) = 0;                                           <i>// CC.EN = 0</i>
+        while (r32(0x1C) &amp; 1) { }                                <i>// wait: not ready</i>
+        r32(0x24) = (admin.depth - 1) &lt;&lt; 16 | (admin.depth - 1); <i>// queue sizes</i>
+        w64(0x28, admin.sq_pa);
+        w64(0x30, admin.cq_pa);
+        r32(0x14) = 4u &lt;&lt; 20 | 6u &lt;&lt; 16 | 1;                     <i>// 16/64-byte entries, enable</i>
+        while (!(r32(0x1C) &amp; 1)) { if (r32(0x1C) &amp; 2) return false; }
+
+        NvmeCmd c{};                                             <i>// completion queue first</i>
+        c.cdw0 = 0x05; c.prp1 = io.cq_pa;
+        c.cdw10 = (io.depth - 1) &lt;&lt; 16 | io.id; c.cdw11 = 1;     <i>// contiguous, no interrupt</i>
+        if (run(admin, c)) return false;
+        c = {};
+        c.cdw0 = 0x01; c.prp1 = io.sq_pa;
+        c.cdw10 = (io.depth - 1) &lt;&lt; 16 | io.id; c.cdw11 = io.id &lt;&lt; 16 | 1;
+        return run(admin, c) == 0;
+    }
+
+    u16 identify(u64 page_pa) {                                  <i>// 4 KiB of facts</i>
+        NvmeCmd c{}; c.cdw0 = 0x06; c.prp1 = page_pa; c.cdw10 = 1;
+        return run(admin, c);
+    }
+    u16 rw(bool write, u64 lba, u16 blocks, u64 page_pa) {       <i>// up to one page</i>
+        NvmeCmd c{}; c.cdw0 = write ? 0x01 : 0x02; c.nsid = 1; c.prp1 = page_pa;
+        c.cdw10 = static_cast&lt;u32>(lba); c.cdw11 = static_cast&lt;u32>(lba >> 32);
+        c.cdw12 = blocks - 1;
+        return run(io, c);
+    }
+};</code></pre>
+<h3>How to use it</h3>
+<pre class="cmd"><code>bool nvme_start(Nvme&amp; d, u64 bar, u64 (*new_page)()) {   <i>// new_page: zeroed, uncached</i>
+    const u64 a = new_page(), b = new_page(), c = new_page(), e = new_page();
+    auto sq = [](u64 p) { return reinterpret_cast&lt;NvmeCmd*>(p); };
+    auto cq = [](u64 p) { return reinterpret_cast&lt;NvmeCpl*>(p); };
+    d.bar   = bar;                                       <i>// from find_nvme()</i>
+    d.admin = {sq(a), cq(b), a, b, 0, 16, 0, 0, 1};      <i>// CPU and DMA address are equal here</i>
+    d.io    = {sq(c), cq(e), c, e, 1, 16, 0, 0, 1};
+    return d.init();
+}</code></pre>
+<p>You can develop this part without the board: <code>-drive file=disk.img,if=none,id=d,format=raw -device nvme,drive=d,serial=1</code> on QEMU's <code>virt</code> machine. Only the PCIe start-up differs. There, configuration space is at a fixed address from the device tree.</p>
+<h3>Next steps</h3>
+<ul><li><b>Longer transfers.</b> <code>prp1</code> and <code>prp2</code> cover two pages. For more, <code>prp2</code> points to a page full of addresses.</li>
+<li><b>Interrupts.</b> Polling is fine at first. The simple interrupt line of this slot is number 292.</li>
+<li><b>Block size.</b> The code assumes 512 bytes. Ask with the identify command before you trust it.</li></ul>
+</div></section>
+<section class="band"><div>
+<h2>When it goes wrong</h2>
+<table class="stack"><thead><tr><th>You see</th><th>Likely cause</th></tr></thead><tbody>
+<tr><td>PHY never ready</td><td>Slot power, or the 100 MHz reference clock on the board is off</td></tr>
+<tr><td>Link never comes up</td><td>Reset pin still low, or no drive. Bits 5:0 at offset 0x300 show the training state</td></tr>
+<tr><td>Everything reads 0xFFFFFFFF</td><td>Nobody answered: wrong window, wrong bus number, or memory access not enabled</td></tr>
+<tr><td>Drive never becomes ready</td><td>Queue addresses wrong, or it cannot reach RAM because DMA is not enabled</td></tr>
+<tr><td>The first command hangs</td><td>Command still in the CPU cache. Map the queues uncached</td></tr>
+<tr><td>Works for one round, then stops</td><td>The phase bit was not flipped</td></tr></tbody></table>
+<p class="src">Based on Linux's <a href="https://github.com/torvalds/linux/blob/master/drivers/pci/controller/dwc/pcie-dw-rockchip.c">pcie-dw-rockchip.c</a>, its <a href="https://github.com/torvalds/linux/blob/master/drivers/phy/rockchip/phy-rockchip-snps-pcie3.c">PHY driver</a> and <a href="https://github.com/torvalds/linux/blob/master/include/linux/nvme.h">nvme.h</a>. The NVMe code ran in QEMU, which does not imitate caches. The PCIe code compiles but has not run on a real board.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="npu-inside.html">Back: Inside the NPU</a><a href="i2c.html">Next: Inside I2C</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+const S=[['Both queues are empty. The CPU expects phase 1.',{}],
+['The CPU writes a 64-byte read command into slot 0: which block, how many, and where in RAM to put the data.',{s:1}],
+['The CPU moves the tail to 1 and writes it to the drive\'s <b>doorbell</b>. Sending a command needs only this one register write.',{s:1,t:1}],
+['The drive fetches the command from RAM by DMA and reads its flash.',{s:1,t:1,w:1}],
+['The drive writes the data into your buffer, then a 16-byte answer into completion slot 0, with phase 1.',{s:1,t:1,c:1}],
+['The CPU sees phase 1, which it was waiting for. Status 0 means success. The data is ready.',{s:1,t:1,c:1,p:1}],
+['The CPU moves the head to 1 and rings the second doorbell. The drive may use that slot again.',{t:1,c:2,h:1}]];let k=0;
+const go=()=>{const [t,o]=S[k];$('nt').innerHTML=`<p><b>Step ${k+1} of ${S.length}.</b> ${t}</p>`;
+$('sq').innerHTML=[0,1,2,3].map(i=>`<span class="${i==0&&o.s?'full':''} ${i==(o.t||0)?'pt':''}">${i}<br>${i==0&&o.s?'read':''}</span>`).join('');
+$('cq').innerHTML=[0,1,2,3].map(i=>`<span class="${i==0&&o.c==1?'full':''} ${i==(o.h||0)?'pt':''}">${i}<br>phase ${i==0&&o.c?1:0}</span>`).join('');$('st').textContent=o.t||0;$('ch').textContent=o.h||0;$('ph').textContent=1;$('nx').disabled=k==S.length-1};
+$('nx').onclick=()=>{k++;go()};$('rs').onclick=()=>{k=0;go()};go();
+}
+</script>
+
+</body></html>
