@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>RK3588 NPU</title>
+<meta name="claude:search" content="How the RK3588 neural processing unit works, what 6 TOPS means in practice, and how to run models with Rockchip RKNN and RKLLM or the open Rocket driver. Shows published language model speeds as bars and estimates the speed of a model by size.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="board.html">Board and pins</a><a href="boot.html">Boot</a><a href="cpu-memory.html">CPU and memory</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html" aria-current=page>NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<header class="band hero"><div><h1>6 TOPS is a ceiling. Memory decides what you get.</h1>
+<p>The NPU is excellent at small vision models and usable for small language models. It is not a replacement for a graphics card.</p></div></header>
+<section class="band"><div>
+<h2>How it works</h2>
+<p>A neural network is mostly one operation: multiply many pairs of numbers and add the results. The NPU has large grids of units that do only that, in 8-bit integers. Three identical cores give about 2 TOPS each.</p>
+<ul><li><b>Three cores, two ways to use them.</b> Give each core its own frame for throughput, or split one model across them for lower delay. Splitting never gives a full three times.</li>
+<li><b>Numbers are shrunk first.</b> Quantisation turns 32-bit floats into 8-bit integers. That makes a model four times smaller and much faster, for a small loss of accuracy. The chip can also use 16-bit floats, at much lower speed.</li>
+<li><b>Not every layer is supported.</b> Unsupported layers fall back to the CPU, and each switch costs time. Two models of equal size can differ widely in speed for this reason.</li></ul>
+</div></section>
+<section class="band tint"><div>
+<h2>Language models: published speeds</h2>
+<p>Rockchip's own figures for the RK3588, 8-bit weights, 128 tokens in and 64 out, with clocks fixed at maximum.</p>
+<div class="bars" id="lb"></div>
+<p class="src">Tokens per second. Source: rknn-llm benchmark, read December 2026. One independent test of Qwen3 0.6B got 15.6 where Rockchip lists 32.9, so treat these as best cases.</p>
+<h3>Why bigger models slow down so evenly</h3>
+<p>Multiply size by speed and you get nearly the same number each time: about 21 to 30 GB of weights read per second. That is close to what the RAM can deliver. The arithmetic units are waiting for data.</p>
+<div class="two"><form id="ef"><label>Model size: <output id="eo"></output><input type="range" id="es" min="0.3" max="14" step="0.1" value="3"></label></form>
+<div><b class="big" id="er"></b><p id="et" aria-live="polite"></p></div></div>
+</div></section>
+<section class="band"><div>
+<h2>Pick a software stack</h2>
+<table class="stack"><thead><tr><th></th><th>RKNN / RKLLM (Rockchip)</th><th>Rocket + Teflon (open)</th></tr></thead><tbody>
+<tr><td>Kernel</td><td>Vendor kernel, <code>rknpu</code> driver</td><td>Mainline 6.18 or newer, <code>rocket</code> driver</td></tr>
+<tr><td>Model format</td><td><code>.rknn</code> or <code>.rkllm</code>, converted on a PC</td><td><code>.tflite</code>, 8-bit, used directly</td></tr>
+<tr><td>Coverage</td><td>Wide: YOLO, Whisper, CLIP, many language models</td><td>Narrow: Mesa lists MobileNet V1, V2 and SSDLite MobileDet as tested</td></tr>
+<tr><td>Speed</td><td>Best</td><td>MobileNet V1 in about 18 ms</td></tr>
+<tr><td>Runtime source</td><td>Closed</td><td>Fully open</td></tr>
+</tbody></table>
+<p>Start with RKNN on a vendor image. Come back to Rocket when you want a mainline system. This board's NPU is switched on in the mainline device tree.</p>
+<h3>Vision model with RKNN</h3>
+<p>Convert on an x86 PC with Python:</p>
+<pre class="cmd"><code>pip install rknn-toolkit2</code></pre>
+<pre class="cmd"><code>from rknn.api import RKNN
+r = RKNN()
+r.config(mean_values=[[0, 0, 0]], std_values=[[255, 255, 255]], target_platform='rk3588')
+r.load_onnx(model='yolov8n.onnx')            # from the rknn_model_zoo repository
+r.build(do_quantization=True, dataset='images.txt')   # about 100 typical images, one path per line
+r.export_rknn('yolov8n.rknn')</code></pre>
+<p>Run it on the board:</p>
+<pre class="cmd"><code># pip install rknn-toolkit-lite2 opencv-python    (also needs librknnrt.so from the rknn-toolkit2 repo)
+from rknnlite.api import RKNNLite
+import cv2
+img = cv2.cvtColor(cv2.resize(cv2.imread('test.jpg'), (640, 640)), cv2.COLOR_BGR2RGB)
+r = RKNNLite()
+r.load_rknn('yolov8n.rknn')
+r.init_runtime(core_mask=RKNNLite.NPU_CORE_0_1_2)   # use all three cores
+out = r.inference(inputs=[img[None]])
+print([o.shape for o in out])                       # raw boxes and scores, still to be decoded</code></pre>
+<p>The model zoo has complete examples, including the step that turns raw output into boxes.</p>
+<h3>Watch it work</h3>
+<pre class="cmd"><code>sudo cat /sys/kernel/debug/rknpu/version     # vendor driver version
+sudo watch -n1 cat /sys/kernel/debug/rknpu/load
+ls /dev/accel/                               # accel0 means the open Rocket driver is active</code></pre>
+<h3>When to use something else</h3>
+<p>The CPU can be the better choice for language models. In one published test on another RK3588 board, llama.cpp with 4-bit weights made 22.6 tokens per second on the CPU for a 1.5 B model, against 9.5 on the NPU with 8-bit weights. The NPU was far faster at reading the prompt and leaves the CPU free.</p>
+<p class="src">Main sources: Rockchip's rknn-llm and rknn_model_zoo repositories, Linux and Mesa documentation, Turing Pi's tests. The Python examples follow Rockchip's documented interface and have not been run. Full list on the <a href="sources.html">sources page</a>.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="gpu.html">Back: GPU and Vulkan</a><a href="media.html">Next: Video and display</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const el=i=>document.getElementById(i);
+const R=[['Qwen2, 0.5 B',41.58],['Qwen3, 0.6 B',32.91],['TinyLlama, 1.1 B',24.43],['Qwen2.5, 1.5 B',16.69],['Qwen3.5, 2 B',13.59],['Gemma 2, 2 B',10.37],['Phi-3, 3.8 B',7.45],['Qwen3.5, 4 B',6.22],['ChatGLM3, 6 B',4.98]];
+el('lb').innerHTML=R.map(([n,v])=>`<div><span>${n}</span><i style="width:${v/42*100}%"></i><b>${v.toFixed(1)}</b></div>`).join('');
+function est(){const s=+el('es').value,a=21/s,b=30/s,f=x=>x<10?x.toFixed(1):Math.round(x);el('eo').textContent=`${s} billion parameters`;
+  el('er').textContent=`${f(a)}–${f(b)} tokens/s`;
+  el('et').textContent=`Best-case estimate at 8 bits, needing about ${(s*1.1).toFixed(1)} GB of RAM. `+(b<4?'Slower than comfortable reading.':b<10?'About reading speed.':'Faster than you can read.')}
+el('es').oninput=est;est();
+}
+</script>
+
+</body></html>

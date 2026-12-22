@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Orange Pi 5 Plus setup</title>
+<meta name="claude:search" content="Practical setup guide for the Orange Pi 5 Plus. Helps choose a Linux image and kernel by goal, install to SD and NVMe, check that hardware works, control cooling and power, fix common problems, and follow a four-week learning plan.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="board.html">Board and pins</a><a href="boot.html">Boot</a><a href="cpu-memory.html">CPU and memory</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html" aria-current=page>Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<header class="band hero"><div><h1>Choose the kernel first. Everything else follows.</h1>
+<p>Most problems people have with this board come from mixing instructions written for the vendor kernel with a mainline system, or the reverse.</p></div></header>
+<section class="band"><div>
+<h2>What do you want to do?</h2>
+<div class="row" id="goal" role="group" aria-label="Goal"></div>
+<div id="ans" aria-live="polite"></div>
+<h3>Armbian's three kernels for this board</h3>
+<table class="stack"><thead><tr><th>Name</th><th>Version</th><th>Character</th></tr></thead><tbody>
+<tr><td>vendor</td><td>6.1</td><td>Rockchip's code. Supports the most hardware. Armbian recommends it for this board.</td></tr>
+<tr><td>current</td><td>6.18</td><td>Mainline with long-term support. Open GPU driver.</td></tr>
+<tr><td>edge</td><td>7.3</td><td>Newest mainline. Adds H.264 and H.265 decode.</td></tr>
+</tbody></table>
+<p class="src">As listed by Armbian in late 2026. Orange Pi also publishes its own Debian, Ubuntu and Android images, based on the vendor kernel.</p>
+</div></section>
+<section class="band tint"><div>
+<h2>First hour</h2>
+<ol><li><b>Gather:</b> 5 V / 4 A USB-C supply, a good microSD card, a heatsink or fan, and if possible a serial adapter that reaches 1.5 Mbaud.</li>
+<li><b>Write the image</b> to the card with balenaEtcher or Armbian Imager, insert it and power on.</li>
+<li><b>Log in and update.</b> Armbian asks you to set a password on first start.</li>
+<li><b>Check the hardware</b> with the commands below.</li>
+<li><b>Move to an SSD.</b> On Armbian run <code>sudo armbian-install</code> and choose to boot from SPI with the system on NVMe. This erases the SSD.</li></ol>
+<pre class="cmd"><code>uname -r                                    # 6.1 = vendor, anything newer = mainline
+cat /proc/device-tree/model; echo
+free -h
+lspci                                       # SSD and two RTL8125 network chips
+sudo lspci -vv | grep -E 'LnkSta:'          # the SSD should show 8GT/s, Width x4
+ls /dev/dri /dev/accel /dev/video* 2>/dev/null
+cat /sys/class/thermal/thermal_zone*/temp   # thousandths of a degree</code></pre>
+</div></section>
+<section class="band"><div>
+<h2>Heat and power</h2>
+<div class="two"><div>
+<h3 style="margin-top:0">Temperature steps in mainline</h3>
+<div class="bars"><div><span>Fan starts</span><i style="width:48%"></i><b>55 °C</b></div><div><span>Fan speeds up</span><i style="width:57%"></i><b>65 °C</b></div><div class="hot"><span>Clocks drop</span><i style="width:74%"></i><b>85 °C</b></div><div><span>Emergency stop</span><i style="width:100%"></i><b>115 °C</b></div></div>
+<p>A small fan or a case that acts as a heatsink keeps full load well below 85 °C.</p></div><div>
+<h3 style="margin-top:0">Measured power, from reviews</h3>
+<div class="bars"><div><span>Idle, low</span><i style="width:15%"></i><b>2.2 W</b></div><div><span>Idle, high</span><i style="width:33%"></i><b>5 W</b></div><div class="hot"><span>CPU load</span><i style="width:66%"></i><b>7.5–9.9 W</b></div><div><span>AI plus SSD</span><i style="width:100%"></i><b>15 W</b></div></div>
+<p>The spread comes from different meters, kernels and attached devices. On another RK3588 board, a tester saw mainline 6.8 idle about 2 W higher than the vendor kernel. Newer versions may differ.</p></div></div>
+<h3>Settings worth knowing</h3>
+<pre class="cmd"><code># hold full clock speed while you benchmark
+echo performance | sudo tee /sys/devices/system/cpu/cpufreq/policy*/scaling_governor
+# vendor kernel: make RAM speed up sooner (small idle cost, clear gain)
+echo 25 | sudo tee /sys/devices/platform/dmc/devfreq/dmc/upthreshold
+# vendor kernel: a slow PCIe device may be caused by power saving
+echo default | sudo tee /sys/module/pcie_aspm/parameters/policy</code></pre>
+<p>All three reset at reboot, which makes them safe to try.</p>
+</div></section>
+<section class="band tint"><div>
+<h2>Common problems</h2>
+<dl><dt>Random resets</dt><dd>Almost always power. Try another 5 V / 4 A supply and a shorter, thicker cable.</dd>
+<dt>Image does not boot</dt><dd>Old firmware on SPI flash runs first. Update or erase it, see <a href="boot.html">Boot</a>.</dd>
+<dt>Desktop is slow</dt><dd>Rendering on the CPU. Check <code>vulkaninfo --summary</code>, see <a href="gpu.html">GPU and Vulkan</a>.</dd>
+<dt>Pin does nothing</dt><dd>The overlay is not loaded, or the pin has another function. See <a href="board.html">Board and pins</a>.</dd>
+<dt>No Wi-Fi</dt><dd>The board has none. Add an E-key card or a USB adapter.</dd>
+<dt>SSD is slow</dt><dd>Check the link shows 8GT/s and x4. Then check temperature and the power-saving setting above.</dd>
+<dt>/dev/mali0 or rknpu missing</dt><dd>You are on mainline but following vendor instructions.</dd></dl>
+</div></section>
+<section class="band"><div>
+<h2>A four-week plan</h2>
+<table class="stack"><thead><tr><th>Week</th><th>Learn</th><th>Build</th></tr></thead><tbody>
+<tr><td>1</td><td>Boot chain, serial console, device tree</td><td>Watch a full boot over serial. Compile U-Boot and start it from an SD card.</td></tr>
+<tr><td>2</td><td>Big and small cores, caches, bandwidth</td><td>Time the same loop on cpu0 and cpu4. Find the L2 and L3 sizes by measuring access time.</td></tr>
+<tr><td>3</td><td>Tile rendering, Mesa</td><td>Build Mesa's main branch, get Nova to draw its aircraft, then move ImGui into the main pass and compare frame times.</td></tr>
+<tr><td>4</td><td>One accelerator of your choice</td><td>Object detection on the NPU, HDMI capture, or a sensor on the header.</td></tr>
+</tbody></table>
+<h3>Build Nova on the board</h3>
+<pre class="cmd"><code>sudo apt install build-essential git libassimp-dev libfmt-dev libvulkan-dev
+curl -fsSL https://xmake.io/shget.text -o xmake-install.sh   # read it, then:
+bash xmake-install.sh &amp;&amp; source ~/.xmake/profile
+git clone https://github.com/rhackerd/nge &amp;&amp; cd nge
+xmake f -m release &amp;&amp; xmake -j8
+xmake run app</code></pre>
+<p>The code has no x86-only instructions, so it should compile for Arm. The first build also compiles its libraries and takes a while. I have not tried it on this board. It needs the newer Mesa described under <a href="gpu.html">GPU and Vulkan</a>.</p>
+<p class="src">Main sources: Armbian's board page and build configuration, published reviews, ThomasKaiser's ROCK 5B study, the Linux device tree. Full list on the <a href="sources.html">sources page</a>.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="media.html">Back: Video and display</a><a href="sources.html">Next: Sources</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const G={
+'Run my Vulkan engine':['Armbian edge or current, with your own Mesa build','You need the open Panthor driver and Mesa 27.0-devel. Mainline gives you both without fighting the vendor GPU driver.'],
+'AI on the NPU':['Vendor kernel 6.1','RKNN and RKLLM need Rockchip\'s driver. Use an Orange Pi or Armbian vendor image.'],
+'Media box or recording':['Vendor kernel 6.1','Every codec works, including encoding. If you only play H.264 and H.265, mainline 7.0 or newer can do it too.'],
+'Home server or router':['Armbian current, 6.18','A long-term kernel with regular fixes. Both network ports, the SSD and USB work without vendor code.'],
+'Electronics and sensors':['Vendor kernel 6.1','It ships the most ready-made overlays for the 40-pin header.'],
+'Learn kernel development':['Armbian edge, or build mainline yourself','You work with the same code everyone else does, and your patches can be accepted. A serial adapter is a must.']};
+const el=i=>document.getElementById(i);let g='Run my Vulkan engine';
+el('goal').innerHTML=Object.keys(G).map(k=>`<button type="button" data-g="${k}">${k}</button>`).join('');
+const draw=()=>{for(const b of el('goal').children)b.setAttribute('aria-pressed',b.dataset.g===g);el('ans').innerHTML=`<div class="note"><p><b>${G[g][0]}.</b> ${G[g][1]}</p></div>`};
+el('goal').onclick=e=>{const b=e.target.closest('button');if(b){g=b.dataset.g;draw()}};draw();
+}
+</script>
+
+</body></html>

@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>RK3588 CPU and memory</title>
+<meta name="claude:search" content="Explains the RK3588 processor clusters, caches, clock and voltage steps and shared memory. Includes sliders that estimate CPU power at each clock speed and a calculator showing how much memory bandwidth displays, games and AI use.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="board.html">Board and pins</a><a href="boot.html">Boot</a><a href="cpu-memory.html" aria-current=page>CPU and memory</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<style>.ctl{display:grid;gap:8px}.ctl output{font-weight:600}</style>
+<header class="band hero"><div><h1>Eight cores, three clocks, one path to memory</h1>
+<p>Put heavy threads on the big cores and keep data in cache, and this chip feels like a small laptop. Miss either and it feels like a phone from 2015.</p></div></header>
+<section class="band"><div>
+<h2>How the CPU is laid out</h2>
+<figure><svg viewBox="0 0 900 300" role="img" aria-label="Two pairs of A76 cores and one group of four A55 cores share an L3 cache and then RAM" fill="currentColor" font-size="15" text-anchor="middle">
+<g fill="none" stroke="currentColor" stroke-width="1.5">
+<rect x="1" y="26" width="372" height="96" rx="6"/><rect x="391" y="26" width="248" height="96" rx="6"/><rect x="657" y="26" width="242" height="96" rx="6"/>
+<rect x="1" y="160" width="898" height="44" rx="6"/><rect x="1" y="242" width="898" height="44" rx="6"/>
+<path d="M187 122v38M515 122v38M778 122v38M450 204v38"/></g>
+<text x="187" y="16" font-weight="600">A55 group, one clock</text><text x="515" y="16" font-weight="600">A76 pair 0</text><text x="778" y="16" font-weight="600">A76 pair 1</text>
+<text x="48" y="68">cpu0</text><text x="141" y="68">cpu1</text><text x="234" y="68">cpu2</text><text x="327" y="68">cpu3</text>
+<text x="48" y="96">128K L2</text><text x="141" y="96">128K L2</text><text x="234" y="96">128K L2</text><text x="327" y="96">128K L2</text>
+<text x="453" y="68">cpu4</text><text x="577" y="68">cpu5</text><text x="717" y="68">cpu6</text><text x="839" y="68">cpu7</text>
+<text x="453" y="96">512K L2</text><text x="577" y="96">512K L2</text><text x="717" y="96">512K L2</text><text x="839" y="96">512K L2</text>
+<text x="450" y="187">3 MB L3 cache, shared by all eight cores (64-byte lines)</text>
+<text x="450" y="269">LPDDR4X RAM: 4 channels × 16 bits, 4224 MT/s, 33.8 GB/s peak</text></svg>
+<figcaption>Each step down is larger and slower. L1 (32 + 32 KB on A55, 64 + 64 KB on A76) sits inside each core.</figcaption></figure>
+<h3>Why two kinds of core</h3>
+<p>The A76 can run many instructions at once and out of order. The A55 runs them in order, about two at a time. Linux's own table rates the A55 at 530 and the A76 at 1024 per MHz. Multiply by clock speed and one A55 at full speed gives 39% of an A76.</p>
+<p>The kernel's scheduler uses those ratings to place threads. It usually does well, but it guesses. For a render loop or audio thread, tell it.</p>
+<pre class="cmd"><code>lscpu -e                       # see which cores are which
+taskset -c 4-7 ./app           # run a program on the big cores only</code></pre>
+<pre class="cmd"><code>// the same from C++, for one thread
+#include &lt;pthread.h&gt;
+cpu_set_t set; CPU_ZERO(&amp;set);
+for (int c = 4; c &lt; 8; ++c) CPU_SET(c, &amp;set);
+pthread_setaffinity_np(pthread_self(), sizeof set, &amp;set);</code></pre>
+</div></section>
+<section class="band tint"><div>
+<h2>Speed costs voltage, and voltage costs power</h2>
+<p>Dynamic power grows with clock × voltage². Because higher clocks also need higher voltage, the last few hundred MHz are expensive. Move the sliders.</p>
+<div class="two"><form class="ctl" id="pf">
+<label>A76 cores: <output id="o-big"></output><input type="range" id="s-big" min="0" max="6" value="6"></label>
+<label>A55 cores: <output id="o-lit"></output><input type="range" id="s-lit" min="0" max="4" value="4"></label>
+<label>GPU: <output id="o-gpu"></output><input type="range" id="s-gpu" min="0" max="7" value="7"></label>
+</form><div><div class="bars" id="pbars"></div><p id="ptxt" aria-live="polite"></p></div></div>
+<p class="src">Estimate, using the clock and voltage steps and power coefficients in the Linux device tree, with every core fully busy. It leaves out leakage, memory and I/O. As a check: at full speed the CPU part gives 5.5 W, and one tester measured about 6 W more than idle with all cores loaded on another RK3588 board.</p>
+<h3>Why your chip may not reach 2.4 GHz</h3>
+<p>No two chips are identical. The vendor kernel measures silicon quality at boot (Rockchip calls it PVTM) and then allows a lower or higher top speed. Published tests of RK3588 boards show about 2.25 to 2.40 GHz. That is normal, not a fault.</p>
+</div></section>
+<section class="band"><div>
+<h2>Memory: the shared budget</h2>
+<p>The controller has four 16-bit channels. At 4224 million transfers per second that is 4224 × 8 bytes = <b>33.8 GB/s</b> on paper. In published tests, CPU copies on RK3588 boards reach 9 to 14 GB/s, because a copy reads and writes, and one core cannot keep all channels busy.</p>
+<p>Everything draws on this. Switch on what you plan to run:</p>
+<div class="two"><form id="mf">
+<label class="ck"><input type="checkbox" id="m0" checked>One 4K60 screen</label>
+<label class="ck"><input type="checkbox" id="m1">A second 4K60 screen</label>
+<label class="ck"><input type="checkbox" id="m2">An 8K60 screen instead</label>
+<label class="ck"><input type="checkbox" id="m3" checked>1080p60 game, 3 texture reads per pixel, 3× overdraw</label>
+<label class="ck"><input type="checkbox" id="m4">Language model on the NPU, 1.5 B parameters</label>
+<label class="ck"><input type="checkbox" id="m5">CPU copying data at 5 GB/s</label>
+</form><div><div class="bars" id="mbars"></div><p id="mtxt" aria-live="polite"></p></div></div>
+<p class="src">Simple model. Screens: width × height × 4 bytes × 60. Game: every texture read misses the cache at 4 bytes, plus writing the final image. Language model: 1.5 GB read per token at 16.7 tokens per second. Real buses reach perhaps 60 to 80% of peak.</p>
+<h3>What this means for your code</h3>
+<ul><li><b>Copies are the enemy.</b> CPU and GPU see the same RAM, so write vertex and uniform data straight into mapped buffers instead of staging it.</li>
+<li><b>Lay data out in the order you read it.</b> A cache line is 64 bytes. Arrays of small, tightly packed structures beat pointer chains.</li>
+<li><b>Keep hot data under 512 KB per thread</b> so it stays in an A76's private L2.</li>
+<li><b>Separate data written by different threads</b> by at least 64 bytes, or the cores will fight over the same line.</li></ul>
+</div></section>
+<section class="band"><div>
+<h2>Moving C++ from x86 to this CPU</h2>
+<ul><li><b>Memory order is weaker.</b> x86 hides many missing synchronisation bugs. Arm does not. Any flag shared between threads must be <code>std::atomic</code>, with release on write and acquire on read.</li>
+<li><b>SIMD is NEON,</b> 128 bits wide, not SSE or AVX. Both core types also support 8-bit dot-product instructions and half floats. There is no SVE.</li>
+<li><b><code>char</code> is unsigned</b> by default on Arm Linux. Write <code>signed char</code> or <code>int8_t</code> when you need negatives.</li>
+<li><b>Pick the right tuning flag:</b> <code>-mcpu=cortex-a76.cortex-a55</code> with GCC. Avoid <code>-march</code> above <code>armv8.2-a</code>, or the program will crash with an illegal instruction.</li></ul>
+<h3>See it on the board</h3>
+<pre class="cmd"><code># current clock of each group
+cat /sys/devices/system/cpu/cpufreq/policy*/scaling_cur_freq
+# single-thread memory copy: small core, then big core
+sudo apt install mbw
+taskset -c 0 mbw -n 3 512
+taskset -c 4 mbw -n 3 512</code></pre>
+<p class="src">Main sources: Linux device tree for RK3588; ThomasKaiser's ROCK 5B study and sbc-bench results. The advice on C++ is general knowledge about Arm. Full list on the <a href="sources.html">sources page</a>.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="boot.html">Back: Boot</a><a href="gpu.html">Next: GPU and Vulkan</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const el=i=>document.getElementById(i);
+const O={big:[[1200,.675],[1416,.725],[1608,.7625],[1800,.85],[2016,.925],[2208,.9875],[2400,1]],lit:[[1008,.675],[1200,.7125],[1416,.7625],[1608,.85],[1800,.95]],gpu:[[300,.675],[400,.675],[500,.675],[600,.675],[700,.7],[800,.75],[900,.8],[1000,.85]]};
+const K={big:[416,4,'4× A76'],lit:[228,4,'4× A55'],gpu:[2982,1,'GPU']};
+const bars=(id,rows,max)=>el(id).innerHTML=rows.map(([n,v,u,h])=>`<div class="${h?'hot':''}"><span>${n}</span><i style="width:${Math.min(100,v/max*100)}%"></i><b>${v.toFixed(1)} ${u}</b></div>`).join('');
+function power(){
+  let sum=0;const r=[];const w={};
+  for(const k in O){const [f,v]=O[k][+el('s-'+k).value];w[k]=K[k][0]*f*v*v*K[k][1]/1e6;sum+=w[k];r.push([K[k][2],w[k],'W']);el('o-'+k).textContent=`${f} MHz at ${v} V`}
+  r.push(['Together',sum,'W',1]);bars('pbars',r,8);
+  const f=O.big[+el('s-big').value][0],top=K.big[0]*2400*4/1e6;
+  el('ptxt').textContent=f===2400?'Try 1800 MHz on the A76 cores: you lose a quarter of the speed and nearly half the power.':`At ${f} MHz the A76 cores give ${Math.round(f/24)}% of top speed for ${Math.round(w.big/top*100)}% of top power.`;
+}
+function mem(){
+  const on=i=>el('m'+i).checked,gb=1e9,s4=3840*2160*4*60/gb,s8=s4*4,px=1920*1080*60;
+  const r=[];if(on(2))r.push(['8K60 screen',s8,'GB/s']);else if(on(0))r.push(['4K60 screen',s4,'GB/s']);
+  if(on(1))r.push(['Second 4K60',s4,'GB/s']);if(on(3))r.push(['Game',(px*3*3*4+px*4)/gb,'GB/s']);
+  if(on(4))r.push(['Language model',1.5*16.7,'GB/s']);if(on(5))r.push(['CPU copy (read + write)',10,'GB/s']);
+  const t=r.reduce((a,x)=>a+x[1],0);r.push(['Total',t,'GB/s',1]);bars('mbars',r,33.8);
+  const p=Math.round(t/33.8*100);el('mtxt').textContent=`${p}% of the theoretical peak. `+(p>75?'Too much: something will slow down or a screen may flicker.':p>45?'Workable, but the parts will start to disturb each other.':'Comfortable.');
+}
+el('pf').oninput=power;el('mf').onchange=mem;power();mem();
+}
+</script>
+
+</body></html>

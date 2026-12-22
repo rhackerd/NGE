@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>RK3588 video and display</title>
+<meta name="claude:search" content="Covers the RK3588 video decoders and encoders, 2D engine, display controller, HDMI input and camera path on the Orange Pi 5 Plus, with the status of each in mainline Linux and commands to try. Explains zero-copy pipelines.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="board.html">Board and pins</a><a href="boot.html">Boot</a><a href="cpu-memory.html">CPU and memory</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html" aria-current=page>Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<header class="band hero"><div><h1>Pixels should move by reference, not by copy</h1>
+<p>Decoder, 2D engine, GPU, encoder and display can all work on the same buffer in RAM. The best pipelines never let the CPU touch a pixel.</p></div></header>
+<section class="band"><div>
+<h2>A zero-copy pipeline</h2>
+<figure><svg viewBox="0 0 900 200" role="img" aria-label="Decoder writes a frame into a shared buffer, and the 2D engine, GPU, encoder and display read the same buffer using a handle" fill="currentColor" font-size="15" text-anchor="middle">
+<defs><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="20" width="200" height="50" rx="6"/><rect x="235" y="20" width="200" height="50" rx="6"/><rect x="469" y="20" width="200" height="50" rx="6"/><rect x="699" y="20" width="200" height="50" rx="6"/><rect x="1" y="140" width="898" height="46" rx="6"/>
+<path d="M101 70v68" marker-end="url(#m)"/><path d="M335 140v-68" marker-end="url(#m)"/><path d="M569 140v-68" marker-end="url(#m)"/><path d="M799 140v-68" marker-end="url(#m)"/></g>
+<text x="101" y="50">Decoder or HDMI in</text><text x="335" y="50">RGA or GPU</text><text x="569" y="50">Encoder</text><text x="799" y="50">Display engine</text>
+<text x="142" y="110">writes</text><text x="372" y="110">reads</text><text x="606" y="110">reads</text><text x="836" y="110">reads</text><text x="450" y="169">One frame in RAM, shared as a dma-buf file descriptor</text></svg>
+<figcaption>A dma-buf is a handle to memory that any driver can open. In Vulkan you import one with <code>VK_EXT_external_memory_dma_buf</code> and <code>VK_EXT_image_drm_format_modifier</code>, both supported by PanVK.</figcaption></figure>
+<p>One 4K frame at 8 bits (NV12) is 12.4 MB. At 60 frames per second a single copy costs 0.75 GB/s of reading and the same again of writing.</p>
+<h2 style="margin-top:32px">What each block can do</h2>
+<table class="stack"><thead><tr><th>Block</th><th>Limit</th><th>Vendor kernel</th><th>Mainline Linux</th></tr></thead><tbody>
+<tr><td>H.265 decode</td><td>8K60</td><td>Yes</td><td>Since 7.0</td></tr>
+<tr><td>H.264 decode</td><td>8K30</td><td>Yes</td><td>Since 7.0</td></tr>
+<tr><td>VP9 decode</td><td>8K60</td><td>Yes</td><td>Not confirmed</td></tr>
+<tr><td>AV1 decode</td><td>4K60</td><td>Yes</td><td>Since about 6.7</td></tr>
+<tr><td>H.264 / H.265 encode</td><td>8K30</td><td>Yes</td><td>Not found, outside patches only</td></tr>
+<tr><td>JPEG encode</td><td></td><td>Yes</td><td>Hardware described in the device tree (<code>vepu121</code>)</td></tr>
+<tr><td>HDMI out ×2</td><td>8K60 on paper</td><td>Yes</td><td>Since 6.13, first with basic modes</td></tr>
+<tr><td>HDMI in</td><td>4K</td><td>Yes</td><td>Since about 6.15, enabled for this board</td></tr>
+<tr><td>DisplayPort on USB-C</td><td>8K30 on paper</td><td>Yes</td><td>Chip driver exists, not enabled for this board</td></tr>
+<tr><td>Camera capture</td><td></td><td>Yes</td><td>Capture since January 2026, image processor not yet</td></tr>
+</tbody></table>
+<p class="src">Mainline versions come partly from secondary sources. The two "for this board" notes are from the 7.4-series device tree itself. Some press material gives 8K60 for every decoder; the figures here follow coverage of Rockchip's datasheet.</p>
+</div></section>
+<section class="band tint"><div>
+<h2>The display engine</h2>
+<p>VOP2 is a compositor in hardware. It reads several layers from RAM, scales and blends them, and sends the result to up to four video ports. On this board, HDMI 0 uses port 0 and HDMI 1 uses port 1.</p>
+<p>Each screen is read from memory on every refresh, even if nothing changes: 2 GB/s for 4K60, 8 GB/s for 8K60. This cannot wait. If memory is too busy, the picture flickers, which is why an overloaded system shows display problems first.</p>
+<p>If a player puts video on its own layer, the GPU can sleep. In a game engine, a fullscreen window lets the desktop hand your image straight to the display with no extra copy.</p>
+<pre class="cmd"><code>sudo apt install libdrm-tests
+modetest -M rockchip -c      # connectors and modes
+modetest -M rockchip -p      # layers and the formats they accept
+sudo cat /sys/kernel/debug/dri/*/summary     # what is on screen now (path varies by kernel)</code></pre>
+</div></section>
+<section class="band"><div>
+<h2>Try it</h2>
+<h3>Decode video</h3>
+<p>The two kernels use different interfaces. Vendor images use Rockchip's MPP library. Mainline uses the standard V4L2 stateless interface.</p>
+<pre class="cmd"><code># vendor kernel, player or ffmpeg built with rkmpp
+ffmpeg -hwaccel rkmpp -i film.mkv -f null -
+# mainline kernel, GStreamer
+gst-inspect-1.0 v4l2codecs
+gst-launch-1.0 playbin uri=file:///home/me/film.mkv</code></pre>
+<p>Watch the CPU while it plays. If all eight cores are busy, you are decoding in software.</p>
+<h3>Capture from HDMI in</h3>
+<pre class="cmd"><code>sudo apt install v4l-utils
+v4l2-ctl --list-devices                          # find the hdmirx device
+v4l2-ctl -d /dev/video0 --query-dv-timings       # resolution of the connected source
+v4l2-ctl -d /dev/video0 --set-dv-bt-timings query
+v4l2-ctl -d /dev/video0 --stream-mmap --stream-count=60 --stream-to=/tmp/frames.raw</code></pre>
+<p>Replace <code>/dev/video0</code> with the right number. Copy-protected sources (HDCP) such as streaming sticks will not give a picture.</p>
+<h3>Which engine for scaling and colour conversion</h3>
+<dl><dt>RGA</dt><dd>Plain resize, rotate and format change. Low power, leaves the GPU free.</dd><dt>GPU</dt><dd>Anything that needs a custom shader.</dd><dt>VOP2</dt><dd>Scaling only for what goes on screen. It costs no extra pass.</dd></dl>
+<p class="src">Main sources: CNX Software, Collabora's announcements, a FOSDEM 2026 talk and the Linux device tree. Commands have not been run on the board. Full list on the <a href="sources.html">sources page</a>.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="npu.html">Back: NPU</a><a href="software.html">Next: Setup and tuning</a></div></section>
+<script src="site.js"></script>
+
+</body></html>

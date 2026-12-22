@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>RK3588 guide sources</title>
+<meta name="claude:search" content="Lists the sources behind the RK3588 and Orange Pi 5 Plus learning guide, sorted by how directly they were checked, together with facts that sources disagree on, items that could not be verified, and a glossary of terms.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="board.html">Board and pins</a><a href="boot.html">Boot</a><a href="cpu-memory.html">CPU and memory</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html" aria-current=page>Sources</a></nav>
+<header class="band hero"><div><h1>What this guide is based on</h1>
+<p>Researched on 22 December 2026. I read source code directly wherever I could. No command here has been run on a real board.</p></div></header>
+<section class="band"><div>
+<h2>Read directly</h2>
+<ul>
+<li>Linux device trees (7.4 series): <a href="https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-orangepi-5-plus.dts">this board</a>, <a href="https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-orangepi-5.dtsi">shared Orange Pi 5 file</a>, <a href="https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-base.dtsi">the chip</a>, <a href="https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-opp.dtsi">clocks and voltages</a>, <a href="https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-base-pinctrl.dtsi">pin functions</a></li>
+<li>U-Boot: <a href="https://github.com/u-boot/u-boot/blob/master/doc/board/rockchip/rockchip.rst">Rockchip guide</a>, <a href="https://github.com/u-boot/u-boot/blob/master/configs/orangepi-5-plus-rk3588_defconfig">board configuration</a>, <a href="https://github.com/u-boot/u-boot/blob/master/include/configs/rockchip-common.h">boot order</a></li>
+<li>Mesa (27.0-devel and the 26.1 to 26.3 branches, through a GitHub mirror): <a href="https://docs.mesa3d.org/drivers/panfrost.html">Mali driver page</a>, <a href="https://github.com/chaotic-cx/mesa-mirror/blob/main/docs/features.txt">feature table</a>, <a href="https://github.com/chaotic-cx/mesa-mirror/blob/main/src/panfrost/vulkan/panvk_vX_physical_device.c">PanVK features</a>, <a href="https://docs.mesa3d.org/teflon.html">Teflon</a></li>
+<li><a href="https://github.com/orangepi-xunlong/wiringOP">wiringOP</a>, Orange Pi's GPIO library, for the header pinout</li>
+<li><a href="https://github.com/airockchip/rknn-llm/blob/main/benchmark.md">Rockchip's language model benchmarks</a> and <a href="https://github.com/airockchip/rknn_model_zoo">model zoo</a></li>
+<li>ThomasKaiser's <a href="https://github.com/ThomasKaiser/Knowledge/blob/master/articles/Quick_Preview_of_ROCK_5B.md">ROCK 5B study</a> and <a href="https://github.com/ThomasKaiser/sbc-bench/blob/master/Results.md">sbc-bench results</a></li>
+<li><a href="https://github.com/armbian/build/blob/main/config/boards/orangepi5-plus.conf">Armbian's build configuration</a>, <a href="https://docs.kernel.org/accel/rocket/index.html">the Rocket NPU driver page</a>, <a href="https://github.com/rockchip-linux/rkdeveloptool">rkdeveloptool</a>, and this repository's code</li></ul>
+<h2 style="margin-top:32px">Read through search summaries</h2>
+<ul>
+<li>Board: <a href="https://www.cnx-software.com/2023/05/10/orange-pi-5-plus-sbc-switches-to-rockchip-rk3588-soc-brings-dual-hdmi-2-1-dual-2-5gbe-m-2-pcie-sockets/">CNX Software</a>, <a href="https://www.cnx-software.com/2023/10/13/orange-pi-5-5b-and-5-plus-sbc-32gb-ram/">32 GB version</a>, <a href="https://circuitpython.org/blinka/orange_pi_5_plus/">CircuitPython</a></li>
+<li>Chip: <a href="https://www.cnx-software.com/2021/12/16/rockchip-rk3588-datasheet-sbc-coming-soon/">datasheet coverage</a></li>
+<li>Power: <a href="https://the-diy-life.com/orange-pi-5-plus-test-review/">The DIY Life</a>, <a href="https://magazinmehatronika.com/en/orange-pi-5-plus-review/">Magazin Mehatronika</a>, <a href="https://sbc.compare/orange-pi-5-plus">sbc.compare</a>, <a href="https://taoofmac.com/space/blog/2024/01/20/1800">Tao of Mac</a></li>
+<li>Video: <a href="https://www.cnx-software.com/2026/02/27/rockchip-rk3588-rk3576-h-264-and-h-265-video-decoders-mainline-linux/">decoders in mainline</a>, <a href="https://www.collabora.com/news-and-blog/news-and-events/mainline-video-capture-and-camera-support-for-rockchip-rk3588.html">camera capture</a>, <a href="https://archive.fosdem.org/2026/events/attachments/KLFW73-no-line-like-mainline-rockchip/slides/267550/no-line-l_vrjwxmj.pdf">FOSDEM 2026 talk</a>, <a href="https://groundplanestudio.com/silicon/rk3588">Ground Plane Studio</a>, <a href="https://www.techveda.live/rk3588/">TechVeda</a></li>
+<li>GPU: <a href="https://developer.arm.com/community/arm-community-blogs/b/mobile-graphics-and-gaming-blog/posts/picking-the-most-efficient-load-store-operations">Arm on load and store</a>, <a href="https://docs.vulkan.org/guide/latest/tile_based_rendering_best_practices.html">Vulkan guide on tiles</a>, <a href="https://www.androidauthority.com/arm-mali-g710-g610-g510-g310-1225934/">Android Authority</a></li>
+<li>NPU: <a href="https://turingpi.com/rkllm-rk3588-npu-llm-inference-turing-pi-rk1/">Turing Pi tests</a>, <a href="https://huggingface.co/anguoyang/qwen3-0.6b-rkllm-rk3588">independent Qwen3 test</a></li>
+<li>Software: <a href="https://armbian.com/boards/orangepi5-plus">Armbian board page</a>, <a href="https://forum.armbian.com/topic/60067-kernel-vendor-or-current/">vendor or current</a>; boot: <a href="https://docs.radxa.com/en/rock5/rock5b/low-level-dev/install-os/rkdevtool_spi">Radxa SPI guide</a></li></ul>
+</div></section>
+<section class="band tint"><div>
+<h2>Not settled, or not checked</h2>
+<ul><li><b>Orange Pi's own website and manual</b> could not be reached. Check the header pinout, input voltage and button positions there before wiring.</li>
+<li><b>Collabora's mainline status page</b> could not be reached either. It is the best place for the current state: <a href="https://gitlab.collabora.com/hardware-enablement/rockchip-3588/notes-for-rockchip-3588/-/blob/main/mainline-status.md">mainline-status.md</a>.</li>
+<li><b>GPU arithmetic rate:</b> 64 or 32 operations per core per clock, depending on the source.</li>
+<li><b>AV1 decode:</b> 4K60 in datasheet coverage, 8K60 in a distributor flyer.</li>
+<li><b>Top screen modes:</b> 8K60 on HDMI, 8K30 on DisplayPort and 4K on HDMI in are the commonly quoted limits. I did not find them confirmed for this board.</li>
+<li><b>From general knowledge, not looked up:</b> the boot ROM's search order, how the NPU's cores can be combined, and the C++ advice for Arm.</li>
+<li><b>From tests on other RK3588 boards:</b> memory copy speed, actual CPU clocks, mainline idle power, and CPU against NPU language model speed.</li></ul>
+<h3>For deeper study</h3>
+<p>The chip's Technical Reference Manual documents every register, in several thousand pages. Radxa hosts <a href="https://dl.radxa.com/rock5/hw/datasheet/">copies with the datasheet</a>. Use it to look things up, not to read through.</p>
+</div></section>
+<section class="band"><div>
+<h2>Glossary</h2>
+<dl>
+<dt>BL31</dt><dd>Secure firmware that stays resident and controls power and clocks.</dd>
+<dt>BSP</dt><dd>Board support package: the vendor's own kernel and tools.</dd>
+<dt>Device tree</dt><dd>A data file that tells Linux which hardware exists and how it is wired.</dd>
+<dt>dma-buf</dt><dd>A handle for sharing one piece of memory between drivers.</dd>
+<dt>LPDDR4X</dt><dd>Low-power RAM. The X means a lower signalling voltage.</dd>
+<dt>Mainline</dt><dd>The official Linux kernel, without vendor changes.</dd>
+<dt>MaskROM</dt><dd>Boot code fixed in the chip, and its USB recovery mode.</dd>
+<dt>Mesa, PanVK</dt><dd>The open graphics library, and its Vulkan driver for Mali.</dd>
+<dt>NEON</dt><dd>Arm's instructions for working on several numbers at once.</dd>
+<dt>OPP</dt><dd>Operating point: a clock speed with its matching voltage.</dd>
+<dt>Overlay</dt><dd>A patch for the device tree, used to switch on header functions.</dd>
+<dt>Panthor</dt><dd>The mainline kernel driver for this GPU generation.</dd>
+<dt>PMIC</dt><dd>Power management chip, here the RK806.</dd>
+<dt>PVTM</dt><dd>Rockchip's on-chip test of silicon speed, used to set top clocks.</dd>
+<dt>SoC</dt><dd>System on a chip: a whole computer in one package.</dd>
+<dt>TOPS</dt><dd>Trillion operations per second, normally counted in 8-bit integers.</dd>
+</dl></div></section>
+<section class="band tint"><div class="next"><a href="software.html">Back: Setup and tuning</a><a href="index.html">Next: Map</a></div></section>
+<script src="site.js"></script>
+
+</body></html>

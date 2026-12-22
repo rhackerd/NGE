@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Orange Pi 5 Plus board</title>
+<meta name="claude:search" content="Detailed page on the Orange Pi 5 Plus ports and 40-pin header. Shows which RK3588 controller each port uses, bandwidth per link, and a clickable pinout with GPIO numbers and alternate functions such as I2C, SPI, UART, PWM and CAN.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="board.html" aria-current=page>Board and pins</a><a href="boot.html">Boot</a><a href="cpu-memory.html">CPU and memory</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<style>
+.hd{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 10px;max-width:560px}
+.hd button{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;padding:4px 10px;font-size:15px;line-height:1.1}
+.hd button:nth-child(even){flex-direction:row-reverse}.hd b{font-variant-numeric:tabular-nums}
+.hd .v5{background:var(--bar);color:#1d130d}.hd .v3{background:var(--panel)}.hd .g{background:var(--ink);color:var(--bg)}
+.hd .hit{border-color:var(--hot);box-shadow:inset 0 0 0 2px var(--hot)}.hd .on{background:var(--hot);color:var(--hotink)}
+.pin{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:32px;align-items:start}
+.pin aside{position:sticky;top:72px}
+@media(max-width:760px){.pin{grid-template-columns:minmax(0,1fr)}.pin aside{position:static;order:-1;min-height:250px}}
+</style>
+<header class="band hero"><div><h1>Every port leads back to one controller in the chip</h1>
+<p>Knowing which controller sits behind a port tells you how fast it can go, and what it shares.</p></div></header>
+<section class="band"><div>
+<h2>What is wired to what</h2>
+<table class="stack"><thead><tr><th>Port</th><th>Controller</th><th>Link limit</th><th>Good to know</th></tr></thead><tbody>
+<tr><td>M.2 M-key 2280</td><td><code>pcie3x4</code></td><td>PCIe 3.0 x4, 3.9 GB/s</td><td>For NVMe SSDs. Expect less in practice.</td></tr>
+<tr><td>Ethernet, left</td><td><code>pcie2x1l2</code></td><td>PCIe 2.0 x1, 500 MB/s</td><td>2.5 Gbit/s is about 312 MB/s, so one lane is enough.</td></tr>
+<tr><td>Ethernet, right</td><td><code>pcie2x1l1</code></td><td>PCIe 2.0 x1, 500 MB/s</td><td>Separate lane: both ports can run flat out.</td></tr>
+<tr><td>M.2 E-key 2230</td><td><code>pcie2x1l0</code></td><td>PCIe 2.0 x1, 500 MB/s</td><td>For a Wi-Fi card. No Wi-Fi is built in.</td></tr>
+<tr><td>USB-C (data)</td><td><code>usb_host0</code></td><td>USB 3, 5 Gbit/s</td><td>Host or device. The same connector has DisplayPort wiring.</td></tr>
+<tr><td>USB 3 Type-A ×2</td><td><code>usb_host1</code></td><td>USB 3, 5 Gbit/s</td><td>The board file enables one more USB 3 controller, so these two ports most likely share it.</td></tr>
+<tr><td>USB 2 Type-A ×2</td><td><code>usb_host0/1_ehci</code></td><td>480 Mbit/s</td><td>Best for keyboard and mouse.</td></tr>
+<tr><td>HDMI out ×2</td><td><code>hdmi0</code>, <code>hdmi1</code></td><td>HDMI 2.1</td><td>Each has its own video port, so two different pictures work.</td></tr>
+<tr><td>HDMI in</td><td><code>hdmi_receiver</code></td><td>up to 4K</td><td>Shows up as a video capture device.</td></tr>
+<tr><td>eMMC socket</td><td><code>sdhci</code></td><td>HS400, 400 MB/s</td><td>8-bit bus at 200 MHz, both clock edges.</td></tr>
+<tr><td>microSD</td><td><code>sdmmc</code></td><td>SDR104, about 75 MB/s</td><td>Linux limits it to 150 MHz on this board.</td></tr>
+<tr><td>SPI flash</td><td><code>sfc</code></td><td>100 MHz, 4-bit reads</td><td>Holds the bootloader.</td></tr>
+</tbody></table>
+<p>Smaller parts: an ES8388 audio codec on I2C bus 7, an HYM8563 real-time clock on I2C bus 6, an infrared receiver, a PWM fan connector, a green and a blue LED, and MaskROM and Recovery buttons.</p>
+<div class="note"><p><b>Two USB-C connectors, two jobs.</b> One is only for power, 5 V at up to 4 A. The other is for data and display. Use a good 5 V / 4 A supply: a phone charger that only gives full power at 9 V or more will leave the board short and cause random resets.</p></div>
+</div></section>
+<section class="band tint"><div>
+<h2>The 40-pin header</h2>
+<p>Pick a function to see its pins, or click a pin. Names come from Orange Pi's wiringOP library and functions from the Linux pin tables. Only functions with all their signals on the header are listed.</p>
+<div class="row" id="flt" role="group" aria-label="Filter by function"></div>
+<div class="pin"><div class="hd" id="hd"></div><aside id="pd" aria-live="polite"></aside></div>
+</div></section>
+<section class="band"><div>
+<h2>How pin names turn into numbers</h2>
+<p>The chip has five GPIO banks of 32 pins. Each bank is split into groups A to D with eight pins each.</p>
+<pre><code>number = bank × 32 + group × 8 + pin      (A=0, B=1, C=2, D=3)
+
+GPIO1_D6 = 1 × 32 + 3 × 8 + 6 = 62       → gpiochip1, line 30</code></pre>
+<p>Tools that use character devices, such as libgpiod, want the bank (chip) and the line within it. Older tools want the single number.</p>
+<h3>Pin multiplexing</h3>
+<p>There are more functions than pins. A switch in front of each pin, set by the device tree, connects it to one function at a time. The <b>M</b> number in a name like <code>I2C2 M0</code> says which group of pins that controller is routed to. A controller can only use one route at once, so I2C2 cannot be on M0 and M4 together.</p>
+<p>To turn a function on you load a <b>device tree overlay</b>: a small patch that enables the controller and picks its pins. On Orange Pi and Armbian images this is a menu choice in <code>orangepi-config</code> or <code>armbian-config</code>. Forum reports say the vendor kernel ships many more overlays than Armbian's mainline kernels.</p>
+<h3>Blink an LED on pin 7</h3>
+<p>Wire pin 7 to a 330 Ω resistor, then an LED, then ground on pin 9.</p>
+<pre class="cmd"><code>sudo apt install gpiod
+gpiodetect                       # check that gpiochip1 exists
+gpioset --version                # version 1 and 2 use different syntax
+sudo gpioset gpiochip1 30=1      # libgpiod 1.x: pin on
+sudo gpioset -c gpiochip1 30=1   # libgpiod 2.x: on until you press Ctrl+C</code></pre>
+<h3>Find an I2C sensor on pins 3 and 5</h3>
+<p>Enable the I2C2 M0 overlay and reboot first.</p>
+<pre class="cmd"><code>sudo apt install i2c-tools
+i2cdetect -l          # list buses
+sudo i2cdetect -y 2   # scan bus 2</code></pre>
+<div class="note"><p><b>The header uses 3.3 V logic.</b> A 5 V signal on a GPIO pin can destroy the chip. The 5 V pins connect straight to the board supply without protection. Check the pinout in the Orange Pi manual for your board revision before you wire anything.</p></div>
+</div></section>
+<section class="band"><div>
+<h2>The debug serial port</h2>
+<p>This is the most useful accessory you can buy. The separate three-pin debug header carries UART2 (GPIO0_B5 transmits, GPIO0_B6 receives) and prints everything from the first boot message, long before HDMI works. It is not on the 40-pin header.</p>
+<pre class="cmd"><code># 3.3 V USB-serial adapter that supports 1.5 Mbaud (CP2102N, CH343, FT232)
+picocom -b 1500000 /dev/ttyUSB0</code></pre>
+<p>The speed is unusual: <b>1,500,000 baud</b>, 8 data bits, no parity, 1 stop bit. Cheap adapters that cannot reach it show garbage.</p>
+<p class="src">Main sources: the Linux device tree files for this board, wiringOP, and CNX Software for connector types. Full list on the <a href="sources.html">sources page</a>.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="index.html">Back: Map</a><a href="boot.html">Next: Boot</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const G=[[3, 16, ["CAN0 RX (M0)", "I2C2 SDA (M0)", "PWM1 (M0)"]], [5, 15, ["CAN0 TX (M0)", "I2C2 SCL (M0)", "PWM0 (M0)"]], [7, 62, ["I2C8 SCL (M2)", "PWM14 (M2)"]], [8, 33, ["I2C2 SCL (M4)", "SPI4 MOSI (M2)", "UART6 TX (M1)"]], [10, 32, ["I2C2 SDA (M4)", "SPI4 MISO (M2)", "UART6 RX (M1)"]], [11, 36, []], [12, 97, ["PWM11 IR (M0)", "SPI4 MOSI (M1)"]], [13, 39, []], [15, 40, []], [16, 109, ["CAN1 RX (M0)", "PWM12 (M0)", "UART3 TX (M1)"]], [18, 110, ["CAN1 TX (M0)", "PWM13 (M0)", "UART3 RX (M1)"]], [19, 42, ["SPI0 MOSI (M2)", "UART4 RX (M2)"]], [21, 41, ["SPI0 MISO (M2)"]], [22, 34, ["I2C4 SDA (M3)", "PWM0 (M2)", "SPI4 CLK (M2)"]], [23, 43, ["SPI0 CLK (M2)", "UART4 TX (M2)"]], [24, 44, ["UART7 RX (M2)"]], [26, 45, ["UART7 TX (M2)"]], [27, 47, ["I2C5 SDA (M3)", "PWM13 (M2)", "UART1 RX (M1)"]], [28, 46, ["I2C5 SCL (M3)", "UART1 TX (M1)"]], [29, 63, ["I2C8 SDA (M2)", "PWM15 IR (M3)"]], [31, 96, ["PWM10 (M0)", "SPI4 MISO (M1)"]], [32, 35, ["I2C4 SCL (M3)", "PWM1 (M2)"]], [33, 114, ["PWM14 (M0)"]], [35, 98, ["SPI4 CLK (M1)", "UART8 TX (M1)"]], [36, 101, []], [37, 113, []], [38, 100, []], [40, 99, ["UART8 RX (M1)"]]];
+const cs={24:'SPI0 CS0 (M2)',26:'SPI0 CS1 (M2)',32:'SPI4 CS0 (M2)',40:'SPI4 CS0 (M1)',38:'SPI4 CS1 (M1)'};
+const P={1:'3.3 V',17:'3.3 V',2:'5 V',4:'5 V'};for(const n of [6,9,14,20,25,30,34,39])P[n]='Ground';
+const M=Object.fromEntries(G.map(([p,g,f])=>[p,{g,f:[...f.map(x=>x.replace(' IR','')),...(cs[p]?[cs[p]]:[])]}]));
+const nm=g=>`GPIO${g>>5}_${'ABCD'[g%32>>3]}${g%8}`,el=i=>document.getElementById(i);
+const F=['I2C','SPI','UART','PWM','CAN'];let f='',p=7;
+el('flt').innerHTML=F.map(x=>`<button type="button" data-f="${x}">${x}</button>`).join('');
+function draw(){
+  for(const b of el('flt').children)b.setAttribute('aria-pressed',b.dataset.f===f);
+  el('hd').innerHTML=Array.from({length:40},(_,i)=>{const n=i+1,m=M[n],hit=m&&f&&m.f.filter(x=>x.startsWith(f));
+    const t=m?(hit&&hit.length?hit[0].replace(/ \(.*/,''):nm(m.g)):P[n];
+    return `<button type="button" data-p="${n}" class="${m?'':P[n]=='5 V'?'v5':P[n]=='Ground'?'g':'v3'} ${hit&&hit.length?'hit':''} ${n===p?'on':''}"><span>${t}</span><b>${n}</b></button>`}).join('');
+  const m=M[p];
+  el('pd').innerHTML=`<h3 style="margin-top:0">Pin ${p}: ${m?nm(m.g):P[p]}</h3>`+(m?`<dl><dt>GPIO number</dt><dd>${m.g}</dd><dt>libgpiod</dt><dd>gpiochip${m.g>>5}, line ${m.g%32}</dd><dt>Other functions</dt><dd>${m.f.length?m.f.join('<br>'):'None complete on this header. Use it as plain GPIO.'}</dd></dl>`
+   :`<p>${{'5 V':'Joined directly to the board supply. You can power small add-ons from it.','3.3 V':'Regulated 3.3 V for sensors and small modules.','Ground':'Common ground. Every circuit you connect needs one of these.'}[P[p]]}</p>`);
+}
+el('flt').onclick=e=>{const b=e.target.closest('button');if(b){f=f===b.dataset.f?'':b.dataset.f;draw()}};
+el('hd').onclick=e=>{const b=e.target.closest('button');if(b){p=+b.dataset.p;draw();el('hd').children[p-1].focus({preventScroll:true})}};
+draw();
+}
+</script>
+
+</body></html>

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Mali-G610 and Vulkan</title>
+<meta name="claude:search" content="How the Mali-G610 GPU in the RK3588 renders in tiles, which Vulkan features its open driver supports, and what the Nova Graphics Engine needs to run on it. Includes a calculator that compares bandwidth with different load and store settings.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="board.html">Board and pins</a><a href="boot.html">Boot</a><a href="cpu-memory.html">CPU and memory</a><a href="gpu.html" aria-current=page>GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<style>.ctl{display:grid;gap:12px}select{width:100%}</style>
+<header class="band hero"><div><h1>The GPU finishes one small tile at a time</h1>
+<p>Desktop GPUs have fast private memory. Mali does not, so it works in on-chip tile memory and touches RAM as little as you let it.</p></div></header>
+<section class="band"><div>
+<h2>From draw call to pixels</h2>
+<figure><svg viewBox="0 0 900 230" role="img" aria-label="Geometry is processed first and sorted into tile lists in RAM, then each tile is shaded in on-chip memory and written out once" fill="currentColor" font-size="15" text-anchor="middle">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="30" width="180" height="60" rx="6"/><rect x="241" y="30" width="180" height="60" rx="6"/><rect x="481" y="30" width="180" height="60" rx="6"/><rect x="719" y="30" width="180" height="60" rx="6"/><rect x="1" y="165" width="898" height="50" rx="6"/>
+<path d="M181 60h58" marker-end="url(#a)"/><path d="M421 60h58" marker-end="url(#a)"/><path d="M661 60h56" marker-end="url(#a)"/><path d="M295 90v73" marker-end="url(#a)"/><path d="M570 165v-73" marker-end="url(#a)"/><path d="M809 90v73" marker-end="url(#a)"/></g>
+<text x="91" y="55">Command front end</text><text x="91" y="76" font-size="14">reads your queue</text><text x="331" y="55">Vertex + tiler</text><text x="331" y="76" font-size="14">sorts triangles</text><text x="571" y="55">Fragment shading</text><text x="571" y="76" font-size="14">depth and colour on chip</text><text x="809" y="55">Tile write-out</text><text x="809" y="76" font-size="14">only what you store</text>
+<text x="450" y="196">Shared RAM</text><text x="238" y="132" font-size="14">tile lists</text><text x="650" y="132" font-size="14">lists, textures, loads</text><text x="860" y="132" font-size="14">stores</text></svg>
+<figcaption>All geometry in a render pass is processed before the first pixel is shaded. Blending and depth tests happen on chip, so overdraw costs shader time but little bandwidth.</figcaption></figure>
+<div class="nums"><div><b class="big">4</b><span>shader cores</span></div><div><b class="big">1 GHz</b><span>top clock in Linux, down to 300 MHz</span></div><div><b class="big">16</b><span>pixels per clock in total (4 per core)</span></div><div><b class="big">32</b><span>filtered texels per clock in total (8 per core)</span></div></div>
+<p style="margin-top:18px">For maths throughput, sources disagree: press coverage gives 64 fused multiply-adds per core per clock, while Arm's offline compiler guide gives 32. That puts the peak at either 512 or 256 GFLOPS at 1 GHz.</p>
+</div></section>
+<section class="band tint"><div>
+<h2>What load and store settings cost</h2>
+<div class="two"><form class="ctl" id="tf">
+<label>Resolution<select id="t-res"><option value="1280,720">1280 × 720</option><option value="1920,1080" selected>1920 × 1080</option><option value="2560,1440">2560 × 1440</option><option value="3840,2160">3840 × 2160</option></select></label>
+<label>Frames per second<select id="t-fps"><option>30</option><option selected>60</option><option>120</option></select></label>
+<label>Overdraw: <output id="t-oo"></output><input type="range" id="t-od" min="1" max="8" step="0.5" value="3"></label>
+<label class="ck"><input type="checkbox" id="t-lc">Load old colour instead of clearing</label>
+<label class="ck"><input type="checkbox" id="t-ld">Load old depth</label>
+<label class="ck"><input type="checkbox" id="t-sd" checked>Store depth</label>
+<label class="ck"><input type="checkbox" id="t-ui" checked>Draw the interface in a second pass that loads the image</label>
+</form><div><div class="bars" id="tb"></div><p id="tt" aria-live="polite"></p></div></div>
+<p class="src">Model with 4 bytes of colour and 4 of depth per pixel, no compression, textures not counted. "Drawing straight to RAM" is a simple GPU without tiles or caches, shown only for contrast. Mali's own framebuffer compression lowers the tile figures further.</p>
+<h3>Rules that follow</h3>
+<ul><li>Use <code>LOAD_OP_CLEAR</code> or <code>DONT_CARE</code>. Use <code>LOAD</code> only if you need the old pixels.</li>
+<li>Use <code>STORE_OP_DONT_CARE</code> for depth unless a later pass reads it.</li>
+<li>Resolve multisampling inside the pass and discard the multisampled image. On this kind of GPU, 4× MSAA is then cheap.</li>
+<li>Keep one render pass going as long as possible. Every end and restart writes the picture out and reads it back.</li>
+<li>Set barrier stages tightly. A barrier that makes vertex work wait for the previous fragment work stops the two from overlapping.</li>
+<li>Draw opaque things front to back, and avoid <code>discard</code> in shaders where you can.</li></ul></div></section>
+<section class="band"><div>
+<h2>Will the Nova engine run here?</h2>
+<div class="note"><p><b>Yes, but not with a stable Mesa release today.</b> Nova turns on <code>VK_EXT_descriptor_buffer</code> for every device. Mesa's Mali driver, PanVK, gained it only in the 27.0 development version. The current stable release, 26.3.3, does not list it, so creating the device will fail there.</p></div>
+<table class="stack"><thead><tr><th>Nova uses</th><th>PanVK on Mali-G610</th><th>What to do</th></tr></thead><tbody>
+<tr><td>Vulkan 1.4</td><td>Yes, since Mesa 25.2</td><td>Nothing.</td></tr>
+<tr><td>Dynamic rendering, synchronization2, buffer device address</td><td>Yes</td><td>Nothing.</td></tr>
+<tr><td>Descriptor buffers<br><code>graphics.cpp:43</code></td><td>Mesa 27.0-devel only</td><td>Build Mesa from its main branch, or add a fallback to ordinary descriptor sets.</td></tr>
+<tr><td>Clear on load, discard depth<br><code>cpuf.cpp:186</code></td><td>Ideal for tiles</td><td>Nothing. This is already right.</td></tr>
+<tr><td>ImGui in its own pass with load<br><code>gui.cpp:89</code></td><td>Works, costs an extra read and write of the image</td><td>Draw ImGui at the end of the main pass.</td></tr>
+<tr><td>Textures through a staging buffer<br><code>device.cpp:280</code></td><td>Works</td><td>Keep it. The copy lets the driver store textures in an efficient layout. Put buffers in mapped memory directly.</td></tr>
+<tr><td>Precompiled SPIR-V shaders</td><td>Yes</td><td>Nothing. SPIR-V does not depend on the CPU.</td></tr>
+<tr><td>Mailbox presentation<br><code>swapchain_low.cpp:64</code></td><td>Depends on the desktop</td><td>Prefer FIFO here. Mailbox renders frames that nobody sees, and uses power and bandwidth for them.</td></tr>
+<tr><td>Multiview, for your VR goal</td><td>Yes</td><td>A good fit: both eyes in one pass.</td></tr>
+</tbody></table>
+<h3>Features to avoid in the engine design</h3>
+<p>In the PanVK source today: wireframe fill (<code>fillModeNonSolid</code>) and tessellation are off, geometry shaders are off unless forced by a setting, and there are no mesh shaders or ray tracing. BC-compressed textures are exposed if the chip reports them (since Mesa 25.1); ASTC and ETC2 are the native choices.</p>
+</div></section>
+<section class="band"><div>
+<h2>Two driver stacks, never both</h2>
+<table class="stack"><thead><tr><th></th><th>Open: Panthor + Mesa</th><th>Vendor: kbase + libmali</th></tr></thead><tbody>
+<tr><td>Kernel part</td><td><code>panthor</code>, in mainline Linux</td><td><code>mali_kbase</code>, in Rockchip's kernel</td></tr>
+<tr><td>Vulkan</td><td>PanVK, 1.4, listed as conformant</td><td>Rockchip's datasheet lists 1.2</td></tr>
+<tr><td>OpenGL</td><td>ES 3.1 and desktop GL 3.1</td><td>ES only, up to 3.2</td></tr>
+<tr><td>Best for</td><td>Nova, desktops, debugging</td><td>Android and older vendor images</td></tr>
+</tbody></table>
+<p>For this engine, choose the open stack. Check what you have:</p>
+<pre class="cmd"><code>sudo apt install vulkan-tools
+vulkaninfo --summary                          # want: Mali-G610 and driverName = panvk
+vulkaninfo | grep -i descriptor_buffer        # empty means Nova will not start
+lsmod | grep -E 'panthor|mali'
+cat /sys/class/devfreq/fb000000.gpu*/cur_freq</code></pre>
+<p>If you see <code>llvmpipe</code> or <code>lavapipe</code>, you are drawing on the CPU. The usual causes are missing firmware (<code>mali_csffw.bin</code>, from the linux-firmware package) or an image using the vendor driver.</p>
+<h3>Build a Mesa that Nova can use</h3>
+<p>Installing to its own folder keeps your system's Mesa untouched.</p>
+<pre class="cmd"><code>sudo apt build-dep mesa            # needs deb-src lines in your apt sources
+git clone --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git && cd mesa
+meson setup build -Dprefix=$HOME/mesa -Dvulkan-drivers=panfrost -Dgallium-drivers=panfrost -Dbuildtype=release
+ninja -C build install
+export VK_DRIVER_FILES=$(ls $HOME/mesa/share/vulkan/icd.d/panfrost_icd.*.json)
+vulkaninfo --summary</code></pre>
+<p class="src">Main sources: Mesa's documentation, feature table, release notes and PanVK source; Arm's best-practice articles; this repository's code. I have not run Nova on the board. Full list on the <a href="sources.html">sources page</a>.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="cpu-memory.html">Back: CPU and memory</a><a href="npu.html">Next: NPU</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const el=i=>document.getElementById(i),on=i=>el(i).checked;
+function draw(){
+  const [w,h]=el('t-res').value.split(',').map(Number),f=+el('t-fps').value,od=+el('t-od').value,k=w*h*f*4/1e9;
+  el('t-oo').textContent=od+'×';
+  const rd=(on('t-lc')?k:0)+(on('t-ld')?k:0)+(on('t-ui')?k:0),wr=k+(on('t-sd')?k:0)+(on('t-ui')?k:0),imm=od*k*3+(on('t-ui')?k:0);
+  const r=[['Tiles: reads',rd],['Tiles: writes',wr],['Tiles: total',rd+wr,1],['Best possible',k],['Drawing straight to RAM',imm]],max=Math.max(imm,rd+wr);
+  el('tb').innerHTML=r.map(([n,v,hot])=>`<div class="${hot?'hot':''}"><span>${n}</span><i style="width:${v/max*100}%"></i><b>${v.toFixed(2)} GB/s</b></div>`).join('');
+  const x=(rd+wr)/k;el('tt').textContent=x>1.01?`Your settings move ${x.toFixed(0)} times the data of the best case. Untick options to see which one costs what.`:'This is the best case: each pixel is written to RAM exactly once, whatever the overdraw.';
+}
+el('tf').oninput=draw;draw();
+}
+</script>
+
+</body></html>

@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>RK3588 boot process</title>
+<meta name="claude:search" content="How an Orange Pi 5 Plus starts, from the boot ROM through SPI flash, RAM training, firmware and U-Boot to Linux. Includes a boot simulator where you choose what is on each storage device, a flash layout diagram, and recovery steps for MaskROM mode.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="board.html">Board and pins</a><a href="boot.html" aria-current=page>Boot</a><a href="cpu-memory.html">CPU and memory</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<style>
+.sim{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:32px;align-items:start}
+@media(max-width:760px){.sim{grid-template-columns:minmax(0,1fr)}}
+fieldset{border:0;padding:0;margin:0 0 14px}legend{font-weight:600;padding:0}
+#log{list-style:none;padding:0;margin:0;max-width:none}#log li{padding:10px 14px;margin:0 0 6px;background:var(--bg);border-radius:6px;display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:10px}
+#log .ok{background:var(--hot);color:var(--hotink)}#log .bad{background:var(--ink);color:var(--bg)}
+.steps{counter-reset:s;list-style:none;padding:0;max-width:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:0 36px}
+.steps li{border-top:3px solid var(--bar);padding:12px 0 18px;margin:0}.steps b{font:600 20px "Barlow Semi Condensed",sans-serif;display:block}
+.steps span{color:var(--soft);display:block;font-size:15px}
+</style>
+<header class="band hero"><div><h1>Each boot stage exists to make the next one possible</h1>
+<p>At power-on there is no RAM, no file system and no USB. Six stages build those up, one at a time.</p></div></header>
+<section class="band"><div>
+<h2>The boot chain</h2>
+<ol class="steps">
+<li><b>1. Boot ROM</b><span>runs from the chip itself</span>Fixed code that cannot be changed. It looks for a valid loader on SPI flash, then eMMC, then SD. If none works it waits on USB in MaskROM mode.</li>
+<li><b>2. TPL: RAM training</b><span>runs from on-chip SRAM</span>Measures and tunes the timing of the LPDDR memory. This is a closed file from Rockchip, even in an otherwise open boot chain.</li>
+<li><b>3. SPL</b><span>runs from RAM</span>A tiny U-Boot. It loads the main U-Boot package, by default from the same device it came from.</li>
+<li><b>4. BL31</b><span>most privileged level, EL3</span>Arm Trusted Firmware. It stays in memory for good. Linux calls it to switch cores on and off, and to change CPU and GPU clocks.</li>
+<li><b>5. U-Boot</b><span>a small operating system</span>Knows about NVMe, USB and networks. It searches each device for a system to boot.</li>
+<li><b>6. Linux</b><span>takes over for good</span>Receives the device tree, a file describing this board's hardware, and starts drivers from it.</li>
+</ol>
+</div></section>
+<section class="band tint"><div>
+<h2>Boot simulator</h2>
+<p>Set up your board and see how far it gets. This follows mainline U-Boot's default search order: SD, eMMC, NVMe, then SATA, USB and network.</p>
+<div class="sim"><form id="f">
+<fieldset><legend>Where is a bootloader?</legend>
+<label class="ck"><input type="checkbox" id="b-spi" checked>SPI flash</label>
+<label class="ck"><input type="checkbox" id="b-emmc">eMMC</label>
+<label class="ck"><input type="checkbox" id="b-sd">microSD card</label></fieldset>
+<fieldset><legend>Where is a Linux system?</legend>
+<label class="ck"><input type="checkbox" id="o-sd">microSD card</label>
+<label class="ck"><input type="checkbox" id="o-emmc">eMMC</label>
+<label class="ck"><input type="checkbox" id="o-nvme" checked>NVMe SSD</label></fieldset>
+<fieldset><legend>Special cases</legend>
+<label class="ck"><input type="checkbox" id="x-mask">MaskROM button held</label>
+<label class="ck"><input type="checkbox" id="x-bad">SPI loader is broken after it starts</label></fieldset>
+</form><ol id="log" aria-live="polite"></ol></div>
+</div></section>
+<section class="band"><div>
+<h2>Where the pieces sit on storage</h2>
+<figure><svg viewBox="0 0 900 190" role="img" aria-label="Layout of the bootloader on SD or eMMC compared with SPI flash" fill="currentColor" font-size="15">
+<text x="0" y="20" font-weight="600">SD card or eMMC</text>
+<g fill="none" stroke="currentColor" stroke-width="1.5"><rect x="0" y="30" width="110" height="46"/><rect x="110" y="30" width="230" height="46"/><rect x="340" y="30" width="230" height="46"/><rect x="570" y="30" width="329" height="46"/>
+<rect x="0" y="126" width="110" height="46"/><rect x="110" y="126" width="230" height="46"/><rect x="340" y="126" width="330" height="46"/><rect x="670" y="126" width="229" height="46" stroke-dasharray="5 4"/></g>
+<text x="12" y="58">partitions</text><text x="122" y="58">loader, sector 64</text><text x="352" y="58">U-Boot + BL31</text><text x="582" y="58">boot and root file systems</text>
+<text x="0" y="116" font-weight="600">SPI flash</text><text x="12" y="154">reserved</text><text x="122" y="154">loader, 32 KiB in</text><text x="352" y="154">U-Boot + BL31, from 0x60000</text><text x="682" y="154">free or settings</text>
+</svg><figcaption>Not to scale. Sector 64 is 64 × 512 bytes = 32 KiB, so the loader has the same offset in both. The first partition must start after U-Boot.</figcaption></figure>
+<p>U-Boot builds one ready-made file for each case:</p>
+<dl><dt>SD or eMMC</dt><dd><code>u-boot-rockchip.bin</code>, written at sector 64</dd><dt>SPI flash</dt><dd><code>u-boot-rockchip-spi.bin</code>, written at offset 0 (the 32 KiB gap is inside the file)</dd></dl>
+<h3>Build it yourself</h3>
+<pre class="cmd"><code>git clone --depth 1 https://github.com/rockchip-linux/rkbin
+git clone --depth 1 https://github.com/u-boot/u-boot && cd u-boot
+ls ../rkbin/bin/rk35/ | grep rk3588          # use the newest versions listed
+export BL31=$(ls ../rkbin/bin/rk35/rk3588_bl31_v*.elf | sort -V | tail -1)
+export ROCKCHIP_TPL=$(ls ../rkbin/bin/rk35/rk3588_ddr_lp4_2112MHz_lp5_*.bin | grep -v eyescan | sort -V | tail -1)
+make orangepi-5-plus-rk3588_defconfig
+make CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc)</code></pre>
+<h3>Put it on SPI flash from running Linux</h3>
+<p>This is how you prepare the board to boot from an SSD. Take a backup first.</p>
+<pre class="cmd"><code>cat /proc/mtd                                        # confirm that mtd0 is the SPI flash
+sudo apt install mtd-utils
+sudo dd if=/dev/mtd0 of=spi-backup.bin bs=64k
+sudo flashcp -v -p u-boot-rockchip-spi.bin /dev/mtd0</code></pre>
+</div></section>
+<section class="band tint"><div>
+<h2>Recover a board that will not start</h2>
+<p>You cannot permanently break it by flashing bad software, because MaskROM mode is part of the chip. Try these in order.</p>
+<ol><li><b>Look at the serial port</b> at 1,500,000 baud. The last message tells you which stage failed.</li>
+<li><b>Try another power supply and remove everything</b> except an SD card with a fresh image.</li>
+<li><b>Suspect old firmware on SPI.</b> SPI is tried first, so an outdated loader there runs even when your SD card is fine. This is a common cause of "mainline image does not boot".</li>
+<li><b>Use MaskROM.</b> Unplug power, connect the USB-C data port to a PC, hold the MaskROM button, plug power in, then release.</li></ol>
+<pre class="cmd"><code># on the PC: build https://github.com/rockchip-linux/rkdeveloptool, then
+sudo rkdeveloptool ld                              # must list a device in Maskrom mode
+sudo rkdeveloptool db rk3588_spl_loader_*.bin      # temporary helper, loaded into RAM</code></pre>
+<p>Next, choose what to write. These commands act on whichever storage the helper selected, so make sure it is the SPI flash. If other storage is present, a tool with a storage menu, such as RKDevTool, is safer.</p>
+<pre class="cmd"><code>sudo rkdeveloptool rfi                             # shows the size: SPI is a few MB, eMMC is many GB
+sudo rkdeveloptool wl 0 u-boot-rockchip-spi.bin    # overwrites from the start of that storage
+sudo rkdeveloptool rd                              # restart</code></pre>
+<p class="src">Main sources: U-Boot's Rockchip documentation, configuration and board code; the rkdeveloptool readme; Radxa's guides for the same chip. The boot ROM search order and the MaskROM button steps are from general knowledge of this chip family. Full list on the <a href="sources.html">sources page</a>.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="board.html">Back: Board and pins</a><a href="cpu-memory.html">Next: CPU and memory</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const el=i=>document.getElementById(i),on=i=>el(i).checked;
+function run(){
+  const o=[],a=(t,x,c='')=>o.push(`<li class="${c}"><b>${t}</b><span>${x}</span></li>`);
+  a('Power on','The boot ROM starts on a small core.');
+  const boot=[['SPI flash','b-spi'],['eMMC','b-emmc'],['microSD','b-sd']];let from=null;
+  if(on('x-mask'))a('MaskROM','The button hides the storage, so no loader is found. The chip waits on USB for a PC to send code.','ok');
+  else{
+    for(const [n,i] of boot){if(on(i)){from=n;a('Boot ROM',`Loader found on ${n}.`);break}a('Boot ROM',`Nothing on ${n}, trying the next.`)}
+    if(!from)a('MaskROM','No loader anywhere. The chip waits on USB for a PC'+(on('o-nvme')?'. The SSD does not help, because the boot ROM cannot read NVMe.':'.'),'bad');
+    else if(from==='SPI flash'&&on('x-bad'))a('Stuck','The boot ROM found a valid header and handed over, so it never tries eMMC or SD. Use the MaskROM button to rewrite the SPI flash.','bad');
+    else{
+      a('TPL + SPL','RAM is trained and U-Boot is loaded.');a('BL31 + U-Boot','Firmware is installed. U-Boot starts searching.');
+      const os=[['microSD','o-sd'],['eMMC','o-emmc'],['NVMe SSD','o-nvme']];let hit=null;
+      for(const [n,i] of os){if(on(i)){hit=n;break}a('U-Boot',`No system on ${n}.`)}
+      if(hit)a('Linux',`Starts from ${hit}, using the loader from ${from}.`,'ok');
+      else a('U-Boot','Nothing on SATA, USB or network either, so you end at a command prompt.','bad');
+    }}
+  el('log').innerHTML=o.join('');
+}
+el('f').onchange=run;el('f').onsubmit=e=>e.preventDefault();run();
+}
+</script>
+
+</body></html>

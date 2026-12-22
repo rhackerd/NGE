@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>RK3588 learning map</title>
+<meta name="claude:search" content="Interactive guide to the Rockchip RK3588 chip and the Orange Pi 5 Plus board. Click any block on the board map to learn what it does, or follow a journey such as drawing a frame or booting, step by step. Links to detailed pages on boot, CPU, GPU, NPU, video, pins and setup, with a short quiz.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html" aria-current=page>Map</a><a href="board.html">Board and pins</a><a href="boot.html">Boot</a><a href="cpu-memory.html">CPU and memory</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<style>
+.board{background:var(--bg);color:var(--ink);border-radius:14px;padding:14px;display:grid;gap:10px;margin-top:24px}
+.lane{display:flex;flex-wrap:wrap;gap:8px}.lane .b{flex:1 1 112px}
+.chip{border:3px solid var(--ink);border-radius:8px;padding:12px;display:grid;gap:8px;background:var(--panel)}
+.cap{font-size:14px;color:var(--soft);margin:0}
+.b{position:relative;text-align:start;padding:9px 11px;line-height:1.2;font-weight:600;font-size:15px;min-height:62px;transition:background .2s}
+.b small{display:block;font-weight:400;font-size:13px;margin-top:3px}
+.b.seen{background:var(--bar);color:light-dark(#1d130d,#1d130d);border-color:var(--ink)}
+.b.on{background:var(--hot);color:var(--hotink);border-color:var(--hot)}
+.b em{position:absolute;top:-9px;right:-5px;background:var(--ink);color:var(--bg);font-style:normal;font-size:13px;min-width:22px;text-align:center;border-radius:11px;padding:2px 6px}
+.stage{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:28px;align-items:start}
+.stage aside{margin-top:24px}.stage aside p{font-size:16px;margin-bottom:12px}
+.hero .row{margin:20px 0 0}
+@media(max-width:860px){.stage{grid-template-columns:minmax(0,1fr)}.stage aside{order:-1;margin-top:18px;min-height:210px}.board{margin-top:0}}
+.topics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:0 40px}
+.topics a{display:block;padding:16px 0;border-top:2px solid var(--ink);color:inherit;text-decoration:none}
+.topics a:hover b{color:var(--hot)}.topics b{font:600 21px/1.2 "Barlow Semi Condensed",sans-serif;display:block;margin-bottom:4px}
+</style>
+<header class="band hero"><div>
+<h1>RK3588, by way of the Orange Pi 5 Plus</h1>
+<p>One chip holds the CPU, GPU, AI accelerator, video engines and I/O, and they all share the same RAM. Click a block to see what it does, or pick a journey and follow the data.</p>
+<div class="row" id="journeys" role="group" aria-label="Journeys"></div>
+<div class="stage">
+<div class="board" id="board"></div>
+<aside aria-live="polite" id="detail"></aside>
+</div></div></header>
+
+<section class="band"><div>
+<h2>The five ideas that explain most of it</h2>
+<div class="two">
+<div><h3>Everything shares one pool of memory</h3><p>There is no separate video RAM. CPU, GPU, NPU, video decoder and display all pull from the same LPDDR4X, about 34&nbsp;GB/s at the theoretical peak. Memory traffic, more than compute, is what usually limits this board.</p>
+<h3>The CPU is really three groups</h3><p>Four small A55 cores and two pairs of large A76 cores. Each group has its own clock and voltage. Which core your thread lands on changes its speed by about 2.6 times.</p></div>
+<div><h3>Specialised blocks beat the CPU</h3><p>Video decode, scaling, display composition and neural networks each have dedicated hardware. Good performance means handing each job to the right block.</p>
+<h3>The GPU draws in tiles</h3><p>Mali splits the screen into small tiles and finishes each one in on-chip memory. Vulkan load and store operations decide how much then goes to RAM.</p>
+<h3>Vendor or mainline is the big software choice</h3><p>Rockchip's 6.1 kernel supports nearly every block. Mainline Linux is cleaner and has the open GPU driver, but still has gaps, video encoding above all.</p></div>
+</div></div></section>
+
+<section class="band tint"><div>
+<h2>The board in numbers</h2>
+<div class="nums">
+<div><b class="big">4 + 4</b><span>Cortex-A76 up to 2.4 GHz, Cortex-A55 up to 1.8 GHz</span></div>
+<div><b class="big">4 cores</b><span>Mali-G610 GPU, up to 1 GHz, Vulkan 1.4 in Mesa</span></div>
+<div><b class="big">6 TOPS</b><span>NPU, three cores, INT8 peak</span></div>
+<div><b class="big">3.9 GB/s</b><span>M.2 SSD slot, PCIe 3.0 x4, theoretical</span></div>
+<div><b class="big">2 × 2.5G</b><span>Ethernet, each on its own PCIe lane</span></div>
+<div><b class="big">3–10 W</b><span>Typical reviews, idle to full CPU load</span></div>
+</div></div></section>
+
+<section class="band tint" style="padding-top:0"><div>
+<h2>Go deeper</h2>
+<p>Read them in this order the first time. Each page stands on its own afterwards.</p>
+<div class="topics">
+<a href="board.html"><b>Board and pins</b>What each port connects to, and a clickable 40-pin header.</a>
+<a href="boot.html"><b>Boot</b>From power-on to Linux, a boot simulator, and how to recover a dead board.</a>
+<a href="cpu-memory.html"><b>CPU and memory</b>Clusters, caches, voltage and power, and a memory budget calculator.</a>
+<a href="gpu.html"><b>GPU and Vulkan</b>Tile rendering, drivers, and what the Nova engine needs to run here.</a>
+<a href="npu.html"><b>NPU</b>How it runs models, the two software stacks, and real LLM speeds.</a>
+<a href="media.html"><b>Video and display</b>Codecs, HDMI in and out, and zero-copy pipelines.</a>
+<a href="software.html"><b>Setup and tuning</b>Choosing an image, first commands, cooling, and a learning plan.</a>
+<a href="sources.html"><b>Sources</b>Where each fact came from, and what I could not check.</a>
+</div></div></section>
+
+<section class="band"><div>
+<h2>Check yourself</h2>
+<div id="quiz"></div>
+<div class="row"><button id="again" type="button">Start again</button></div>
+</div></section>
+<script src="site.js"></script>
+<script>
+{
+// id: [name, short label, explanation, page]
+const B={
+ram:['LPDDR4X RAM','4 to 32 GB, shared','The only main memory. Every engine in the chip reads and writes here, including the GPU and the display.','cpu-memory'],
+pmic:['RK806 power chip','makes the voltages','Turns the 5 V input into the many supply rails the chip needs. The two big CPU pairs and the NPU have their own extra regulators, so each can change voltage alone.','cpu-memory'],
+spi:['SPI flash','holds the bootloader','A small, slow flash chip. The boot ROM can read it, which is what lets you boot from an SSD.','boot'],
+big:['4× Cortex-A76','big cores, 2.4 GHz','The fast cores, in two pairs with separate clocks. Each core has 64 KB + 64 KB of L1 cache and 512 KB of L2. Linux calls them cpu4 to cpu7.','cpu-memory'],
+lit:['4× Cortex-A55','small cores, 1.8 GHz','Efficient cores for background work. 32 KB + 32 KB L1 and 128 KB L2 each. Linux calls them cpu0 to cpu3, and cpu0 handles most interrupts by default.','cpu-memory'],
+l3:['L3 cache','3 MB for all CPUs','Shared by all eight cores, so data can pass between big and small cores without going to RAM.','cpu-memory'],
+gpu:['Mali-G610 GPU','4 shader cores','Draws graphics and runs compute shaders. It renders in tiles, and is driven through Vulkan, OpenGL ES or OpenCL.','gpu'],
+npu:['NPU','3 cores, 6 TOPS','Runs neural networks, mostly in 8-bit integers. Models must be converted on a PC first when you use the vendor tools.','npu'],
+vdec:['Video decoders','up to 8K60','Fixed hardware that turns H.264, H.265, VP9 and AV1 streams into frames using almost no CPU.','media'],
+venc:['Video encoders','up to 8K30','Compresses frames to H.264 or H.265 in hardware. Works with the vendor kernel. I found no mainline driver.','media'],
+rga:['RGA','2D scaler and blitter','Resizes, rotates and converts pixel formats without using the GPU.','media'],
+isp:['Camera input','VICAP + ISP','Captures camera data and turns raw sensor output into usable images.','media'],
+vop:['VOP2 display engine','4 video ports','Reads finished frames from RAM, blends layers and sends pixels to the screens at a fixed rhythm.','media'],
+noc:['Interconnect and memory controller','four 16-bit channels','The roads inside the chip. All blocks meet here and share about 34 GB/s of theoretical bandwidth to RAM.','cpu-memory'],
+rom:['Boot ROM + SRAM','first code to run','Read-only code burnt into the chip. It looks for a bootloader on SPI flash, eMMC and SD, and falls back to USB recovery.','boot'],
+pcie:['PCIe','one x4 link, three x1','PCIe 3.0 x4 for the SSD, plus three PCIe 2.0 lanes: two for Ethernet and one for a Wi-Fi card.','board'],
+io:['Slow I/O','GPIO, I2C, SPI, UART, PWM','Simple buses for sensors and boards. Most pins can be switched between several functions.','board'],
+usb:['USB controllers','USB 3 and USB 2','One dual-role controller sits behind the USB-C data port, another behind USB 3 Type-A, and two more serve USB 2.','board'],
+ssd:['M.2 M-key','NVMe SSD','Full-length 2280 slot with four PCIe 3.0 lanes. The best place for your system.','board'],
+eth:['2× 2.5G Ethernet','RTL8125BG','Two network chips, each on a PCIe 2.0 lane.','board'],
+wifi:['M.2 E-key','Wi-Fi card slot','The board has no Wi-Fi built in. This 2230 slot takes a card.','board'],
+hout:['2× HDMI out','screens','Two outputs, fed by two separate video ports, so they can show different pictures.','media'],
+hin:['HDMI in','capture','Accepts a signal from a camera, console or PC and writes the frames to RAM.','media'],
+emmc:['eMMC + microSD','boot storage','A socket for an eMMC module and a microSD slot. Both can hold a bootloader and a system.','boot'],
+hdr:['40-pin header','GPIO','Pins for your own electronics. Its layout resembles a Raspberry Pi, but the pin functions differ.','board']};
+const L=[['On the board',['ram','pmic','spi']],
+['Inside the RK3588',[['big','lit','l3'],['gpu','npu','rom'],['vdec','venc','rga','isp','vop'],['noc'],['pcie','usb','io']]],
+['Ports and slots',['ssd','eth','wifi','hout','hin','emmc','hdr']]];
+const J={
+'Draw a game frame':[['big','Your game updates the world and records Vulkan commands. This is single-thread heavy, so it belongs on an A76.'],['ram','Commands, meshes and textures sit in shared RAM. Nothing has to be copied to "video memory".'],['gpu','The GPU sorts triangles into screen tiles, then shades each tile in on-chip memory.'],['noc','Finished tiles are written out. Clearing on load and discarding depth keeps this traffic small.'],['vop','At the next refresh, the display engine picks up the finished image.'],['hout','Pixels leave over HDMI.']],
+'Play a 4K video':[['ssd','The compressed file is read from the SSD.'],['lit','A small core splits the file into audio and video packets. That is light work.'],['vdec','The hardware decoder rebuilds each frame.'],['ram','The frame lands in RAM. A good player passes a handle to it, not a copy.'],['vop','The display engine scales it and puts subtitles on a second layer.'],['hout','The picture appears, with the big cores asleep.']],
+'Run an AI model':[['ssd','A converted model file is loaded.'],['ram','Its weights take up RAM, about 1 GB per billion parameters at 8 bits.'],['big','The CPU prepares input and queues the work.'],['npu','Up to three NPU cores multiply matrices.'],['noc','For language models every new word reads all the weights again, so bandwidth sets the speed.'],['big','The CPU handles unsupported layers and reads the result.']],
+'Switch the board on':[['pmic','5 V arrives and the power chip brings up the rails in order.'],['rom','A small core starts the boot ROM.'],['spi','It finds a loader on SPI flash (or eMMC, or SD).'],['ram','The first code from that loader trains the RAM. Until then only on-chip SRAM exists.'],['big','Secure firmware and U-Boot run, then U-Boot searches for a system.'],['ssd','The Linux kernel is loaded from the SSD and starts.']],
+'Capture HDMI':[['hin','A console or laptop is plugged into HDMI IN.'],['ram','The receiver writes raw frames straight to RAM.'],['rga','RGA can resize them or change their pixel format.'],['venc','The encoder compresses them for recording or streaming.'],['eth','The stream goes out over the network.']]};
+const el=i=>document.getElementById(i),btn=k=>`<button type="button" class="b" data-b="${k}">${B[k][0]}<small>${B[k][1]}</small></button>`;
+const lane=a=>`<div class="lane">${a.map(btn).join('')}</div>`;
+el('board').innerHTML=L.map(([t,x])=>Array.isArray(x[0])?`<div class="chip"><p class="cap">${t}</p>${x.map(lane).join('')}</div>`:`<p class="cap">${t}</p>${lane(x)}`).join('');
+el('journeys').innerHTML=Object.keys(J).map(k=>`<button type="button" aria-pressed="false" data-j="${k}">${k}</button>`).join('');
+const names={'board':'Board and pins','boot':'Boot','cpu-memory':'CPU and memory','gpu':'GPU and Vulkan','npu':'NPU','media':'Video and display'};
+let j=null,s=0;
+const more=k=>`<p><a href="${B[k][3]}.html">More in ${names[B[k][3]]}</a></p>`;
+function draw(k){
+  for(const b of document.querySelectorAll('.b')){
+    b.querySelector('em')?.remove();b.classList.remove('seen','on');
+    if(j){const n=J[j].map((x,i)=>x[0]===b.dataset.b&&i<=s?i+1:0).filter(Boolean);
+      if(n.length){b.classList.add('seen');b.insertAdjacentHTML('beforeend',`<em>${n.join(', ')}</em>`)}}
+    if(b.dataset.b===k)b.classList.add('on');
+  }
+  for(const b of document.querySelectorAll('[data-j]'))b.setAttribute('aria-pressed',b.dataset.j===j);
+  el('detail').innerHTML=j?`<h2>${B[k][0]}</h2><p>${J[j][s][1]}</p><p>Step ${s+1} of ${J[j].length}: ${j.toLowerCase().replace('4k','4K').replace('ai','AI').replace('hdmi','HDMI')}</p><div class="row"><button type="button" id="prev"${s?'':' disabled'}>Previous</button><button type="button" id="nxt"${s<J[j].length-1?'':' disabled'}>Next</button></div>${more(k)}`
+    :`<h2>${B[k][0]}</h2><p>${B[k][2]}</p>${more(k)}`;
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.j){j=b.dataset.j;s=0;draw(J[j][0][0])}
+  else if(b.dataset.b){j=null;draw(b.dataset.b)}
+  else if(b.id==='nxt'||b.id==='prev'){const id=b.id;s+=id==='nxt'?1:-1;draw(J[j][s][0]);(el(id).disabled?el(id==='nxt'?'prev':'nxt'):el(id)).focus({preventScroll:true})}
+});
+j='Draw a game frame';s=2;draw('gpu');
+
+const Q=[
+['Why can the boot ROM not start Linux directly from an NVMe SSD?',['SSDs are too fast','It has no NVMe support, so a loader must come from SPI, eMMC or SD','NVMe needs 12 V'],1,'The boot ROM only reads simple storage. A bootloader on SPI flash then adds NVMe support.'],
+['Your render thread is slow and sits on cpu2. What is the likely cause?',['cpu2 is a small A55 core','cpu2 is reserved for the GPU','cpu2 has no L3 cache'],0,'cpu0 to cpu3 are A55 cores. Move the thread to cpu4 to cpu7.'],
+['On this GPU, which depth attachment setup saves the most bandwidth?',['Load, then store','Clear, then store','Clear, then discard'],2,'Depth then lives and dies in tile memory and never touches RAM.'],
+['What mostly limits large language models on the NPU?',['Memory bandwidth','Number of USB ports','CPU cache size'],0,'Each generated token reads nearly all the weights from RAM.'],
+['GPIO1_D6 is which Linux GPIO number?',['16','62','136'],1,'Bank 1 × 32, plus group D (3) × 8, plus 6, gives 62.'],
+['Your board has a corrupt bootloader on SPI. How do you recover it?',['Replace the chip','Hold the MaskROM button and reflash over USB','Wait for the battery to drain'],1,'MaskROM mode lives in read-only memory, so a bad flash cannot destroy it.']];
+const quiz=()=>el('quiz').innerHTML=Q.map((q,i)=>`<h3>${q[0]}</h3><div class="row" data-q="${i}">${q[1].map((a,n)=>`<button type="button" data-a="${n}">${a}</button>`).join('')}</div><p aria-live="polite" id="q${i}"></p>`).join('');
+quiz();el('again').onclick=quiz;
+el('quiz').onclick=e=>{const b=e.target.closest('[data-a]');if(!b)return;const i=+b.parentNode.dataset.q,ok=+b.dataset.a===Q[i][2];
+  for(const x of b.parentNode.children)x.setAttribute('aria-pressed',x===b);
+  el('q'+i).textContent=(ok?'Right. ':'Not quite. ')+(ok?Q[i][3]:'Try another answer.')};
+}
+</script>
+
+</body></html>
