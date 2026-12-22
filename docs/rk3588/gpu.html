@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
 </head><body>
-<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="board.html">Board and pins</a><a href="boot.html">Boot</a><a href="cpu-memory.html">CPU and memory</a><a href="gpu.html" aria-current=page>GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html" aria-current=page>GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
 <style>.ctl{display:grid;gap:12px}select{width:100%}</style>
 <header class="band hero"><div><h1>The GPU finishes one small tile at a time</h1>
 <p>Desktop GPUs have fast private memory. Mali does not, so it works in on-chip tile memory and touches RAM as little as you let it.</p></div></header>
@@ -83,7 +83,7 @@ export VK_DRIVER_FILES=$(ls $HOME/mesa/share/vulkan/icd.d/panfrost_icd.*.json)
 vulkaninfo --summary</code></pre>
 <p class="src">Main sources: Mesa's documentation, feature table, release notes and PanVK source; Arm's best-practice articles; this repository's code. I have not run Nova on the board. Full list on the <a href="sources.html">sources page</a>.</p>
 </div></section>
-<section class="band tint"><div class="next"><a href="cpu-memory.html">Back: CPU and memory</a><a href="npu.html">Next: NPU</a></div></section>
+<section class="band tint"><div class="next"><a href="cpu-memory.html">Back: CPU and caches</a><a href="npu.html">Next: NPU</a></div></section>
 <script src="site.js"></script>
 <script>
 {

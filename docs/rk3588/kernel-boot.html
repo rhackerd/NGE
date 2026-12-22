@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Boot handoff to MoMiKernel on RK3588</title>
+<meta name="claude:search" content="How U-Boot hands over to a custom arm64 kernel on the Orange Pi 5 Plus. Covers the state of the CPU at entry, the Image header, the load address, EL2 setup, the first serial output, the device tree memory trap, and commands to load over SD card or serial.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html" aria-current=page>Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<header class="band hero"><div><h1>From U-Boot to your first letter</h1>
+<p>The firmware does the hardest work for you: RAM, clocks and the serial port are already running. Your job is to be loaded in the right place, in the right format.</p></div></header>
+<section class="band"><div>
+<h2>What you are given at <code>_start</code></h2>
+<table class="stack"><thead><tr><th>Item</th><th>State</th><th>What it means for you</th></tr></thead><tbody>
+<tr><td><code>x0</code></td><td>Physical address of the device tree</td><td>Save it before you touch <code>x0</code>. You already do.</td></tr>
+<tr><td>Core</td><td>cpu0, a small A55</td><td>The other seven are off, not spinning like on the Pi</td></tr>
+<tr><td>Level</td><td>EL2, non-secure</td><td>Set up EL2, then drop to EL1</td></tr>
+<tr><td>MMU and data cache</td><td>Off, and flushed by U-Boot</td><td>All data access acts like Device memory: aligned only, no atomics</td></tr>
+<tr><td>Firmware</td><td>BL31 stays at EL3</td><td>Call it with <code>smc</code> for cores and some clocks</td></tr>
+<tr><td>UART2</td><td>1500000 8n1, pins set</td><td>Write a byte and it appears</td></tr>
+</tbody></table>
+</div></section>
+<section class="band tint"><div>
+<h2 id="address">Why 0x80000 cannot work</h2>
+<p>The first megabyte belongs to the secure world. BL31 starts at 0x40000 and a hardware firewall protects the area up to 0x100000. Your current load address is in the middle of it.</p>
+<figure><svg viewBox="0 0 900 200" role="img" aria-label="Low memory map of RK3588 with the old and new kernel load addresses" fill="currentColor" font-size="15">
+<g fill="none" stroke="currentColor" stroke-width="1.5"><rect x="0" y="60" width="200" height="56" style="fill:var(--bar);opacity:.35"/><rect x="0" y="60" width="200" height="56"/><rect x="200" y="60" width="150" height="56"/><rect x="350" y="60" width="150" height="56"/><rect x="500" y="60" width="170" height="56" style="stroke:var(--hot);stroke-width:4"/><rect x="670" y="60" width="229" height="56"/></g>
+<text x="12" y="93">BL31, secure</text><text x="212" y="84">SCMI page,</text><text x="212" y="103">boot tags</text><text x="362" y="93">free RAM</text><text x="514" y="93" font-weight="600">MoMiKernel</text><text x="682" y="93">free RAM, device tree</text>
+<g font-size="14"><text x="0" y="138">0</text><text x="200" y="138">0x100000</text><text x="350" y="138">0x200000</text><text x="500" y="138">0x02000000</text><text x="760" y="138">0x12000000</text></g>
+<text x="60" y="26">0x80000: today</text><path d="M100 32V54M95 47l5 8 5-8" fill="none" stroke="currentColor" stroke-width="2"/>
+<text x="514" y="26" font-weight="600">new load address</text><path d="M560 32V54M555 47l5 8 5-8" fill="none" stroke="currentColor" stroke-width="2"/>
+<text x="0" y="180">Usable RAM starts at 0x200000. Not to scale.</text></svg></figure>
+<p>0x02000000 is U-Boot's own <code>kernel_addr_r</code> on this chip, so it is known to be free. Change one line:</p>
+<pre><code>LOAD_BASE   = 0x02000000;</code></pre>
+<div class="note"><p><b>The link address and the load address must match.</b> Early code uses PC-relative addresses, so it runs anywhere. Function pointers in tables such as <code>NodeOps</code> hold the linked address. I hit this myself in a QEMU test: the kernel booted, printed all its memory tests, and then crashed at the first VFS call.</p></div>
+</div></section>
+<section class="band"><div>
+<h2 id="header">The Image header</h2>
+<p><code>booti</code> only accepts files that begin with this 64-byte header. The first instruction jumps over it.</p>
+<pre><code>_start:
+    b       .Lprimary          // code0
+    nop                        // code1
+    .quad   __text_offset      // LOAD_BASE &amp; 0x1FFFFF, so 0 here
+    .quad   __image_size       // file + .bss + stacks
+    .quad   0xA                // 4 KiB pages, may sit anywhere in RAM
+    .quad   0, 0, 0
+    .word   0x644d5241         // "ARM\x64" at byte 56
+    .word   0</code></pre>
+<p>Without flag bit 3, U-Boot moves your image to the start of RAM, and the addresses no longer match. In <code>linker.ld</code>, add <code>__image_size = __kernel_end - __kernel_start;</code>.</p>
+<p>Avoid U-Boot's <code>go</code> command. It passes an argument count in <code>x0</code>, not the device tree.</p>
+</div></section>
+<section class="band tint"><div>
+<h2 id="uart">Your first letter</h2>
+<p>Put this at the top of <code>.Lprimary</code>. It needs no stack, no C++ and no MMU.</p>
+<pre><code>    movz    x9, #0xFEB5, lsl #16    // UART2
+    mov     w10, #'M'
+    str     w10, [x9]               // transmit register, offset 0
+    // keep x0: it still holds the device tree address</code></pre>
+<p>Then write the real driver. This UART is a DesignWare 8250, not a PL011:</p>
+<table class="stack"><thead><tr><th></th><th>PL011 (Pi 4)</th><th>DW 8250 (RK3588)</th></tr></thead><tbody>
+<tr><td>Send and receive</td><td>offset 0x00</td><td>offset 0x00</td></tr>
+<tr><td>Status</td><td>FR at 0x18</td><td>LSR at 0x14</td></tr>
+<tr><td>Wait before sending</td><td>while bit 5 is <b>set</b> (full)</td><td>while bit 5 is <b>clear</b> (not empty)</td></tr>
+<tr><td>Byte received</td><td>bit 4 clear</td><td>bit 0 set</td></tr>
+<tr><td>Register spacing</td><td>32-bit</td><td>32-bit access, 4 bytes apart</td></tr></tbody></table>
+<pre><code>inline void putc(u64 base, char c) {
+    while (!(reg(base, 0x14) &amp; (1u &lt;&lt; 5))) { }
+    reg(base, 0x00) = static_cast&lt;u8&gt;(c);
+}</code></pre>
+<p>Choose between the two drivers with <code>if constexpr</code>, not a table of function pointers. Before the MMU is on, such a table points to addresses that are not mapped yet. Your <code>exceptions.cpp</code> avoids tables for the same reason.</p>
+</div></section>
+<section class="band"><div>
+<h2 id="el2">What EL2 must allow before you leave it</h2>
+<table class="stack"><thead><tr><th>Register</th><th>Value</th><th>Why</th><th>In your code</th></tr></thead><tbody>
+<tr><td><code>HCR_EL2</code></td><td>bit 31</td><td>EL1 runs 64-bit code</td><td>yes</td></tr>
+<tr><td><code>CNTHCTL_EL2</code>, <code>CNTVOFF_EL2</code></td><td>3, 0</td><td>EL1 may read the timers</td><td>yes</td></tr>
+<tr><td><code>CPTR_EL2</code></td><td>0x33FF</td><td>No trap on vector instructions</td><td>yes</td></tr>
+<tr><td><code>ICC_SRE_EL2</code></td><td>bits 0 and 3</td><td>EL1 may use the GIC through system registers</td><td>add</td></tr>
+<tr><td><code>ICH_HCR_EL2</code></td><td>0</td><td>No virtual interrupts</td><td>add</td></tr>
+<tr><td><code>VPIDR_EL2</code>, <code>VMPIDR_EL2</code></td><td>copies of MIDR, MPIDR</td><td>This is what EL1 sees when it reads its own ID</td><td>add</td></tr>
+</tbody></table>
+<pre><code>    mrs     x0, S3_4_C12_C9_5       // ICC_SRE_EL2
+    orr     x0, x0, #(1 &lt;&lt; 0)       // use system registers
+    orr     x0, x0, #(1 &lt;&lt; 3)       // let EL1 use them too
+    msr     S3_4_C12_C9_5, x0
+    isb
+    msr     S3_4_C12_C11_0, xzr     // ICH_HCR_EL2</code></pre>
+<p>Make this a macro. PSCI also starts the other cores at EL2, so each needs the same steps.</p>
+</div></section>
+<section class="band tint"><div>
+<h2 id="dtb">The device tree trap</h2>
+<p>The Orange Pi 5 Plus file in the Linux source has no memory node. I ran it through your <code>fdt_scan_memory()</code>: it returns <code>FDT_OK</code> with <b>zero</b> memory ranges. U-Boot adds the real RAM just before it starts you, so always use the tree it passes in <code>x0</code>.</p>
+<p>Add a check for <code>mem_count == 0</code> next to the one for <code>FDT_OK</code>. It saves a confusing "vmm init failed" later.</p>
+</div></section>
+<section class="band"><div>
+<h2 id="load">Load it</h2>
+<p>You need a working mainline U-Boot on the board. The <a href="boot.html">boot chain page</a> covers that. Stop its countdown with a key.</p>
+<h3>From an SD card</h3>
+<p>Copy <code>kernel8.img</code> to a FAT partition, then at the U-Boot prompt:</p>
+<pre class="cmd"><code>load mmc 1:1 ${kernel_addr_r} kernel8.img
+booti ${kernel_addr_r} - ${fdtcontroladdr}</code></pre>
+<h3>Over the serial cable</h3>
+<p>No card swapping. Your image is only about 50 KB, so it takes seconds. Start this, then send the file with YMODEM from your terminal program:</p>
+<pre class="cmd"><code>loady ${kernel_addr_r}
+booti ${kernel_addr_r} - ${fdtcontroladdr}</code></pre>
+<p>Finish with a <code>reset</code> path in your kernel: PSCI <code>SYSTEM_RESET</code> (function 0x84000009) returns you to U-Boot, so you rarely need to touch the power plug.</p>
+<p class="src">Sources: U-Boot <code>arch/arm/lib/image.c</code>, <code>rk3588_common.h</code>, <code>cmd/boot.c</code>; Trusted Firmware <code>platform_def.h</code> and <code>secure.c</code> for RK3588; Linux <code>booting.rst</code> and <code>el2_setup.h</code>. Rockchip's own closed BL31 may differ in detail from the open one. The commands have not been run on a board.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="kernel.html">Back: Research paper</a><a href="kernel-memory.html">Next: Memory</a></div></section>
+<script src="site.js"></script>
+
+</body></html>

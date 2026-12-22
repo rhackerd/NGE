@@ -1,45 +1,44 @@
-# RK3588 and the Orange Pi 5 Plus: the short version
+# Orange Pi 5 Plus for kernel and driver work: the short version
 
-Open [`index.html`](index.html) in a browser for the interactive map. It works offline, straight from the folder.
+Open [`index.html`](index.html) in a browser for the interactive map, or go straight to the [research paper](kernel.html). Everything works offline.
 
-## What it is
+## Main findings
 
-The Orange Pi 5 Plus is a small computer built around Rockchip's RK3588. One chip holds the CPU, GPU, AI accelerator, video engines and I/O. They all share the same RAM.
+The Orange Pi 5 Plus is built around Rockchip's RK3588: four Cortex-A76 cores, four Cortex-A55 cores and dozens of devices in one chip.
 
-| Part | What you get |
+1. **Every device needs four things first:** power, a clock, a released reset and the right pins. Touching a device that is off can freeze the CPU.
+2. **Many devices are standard designs.** Serial (16550), interrupts (GICv3), eMMC (SDHCI), USB (xHCI, EHCI) and NVMe have public documents.
+3. **Display is the hardest.** The VOP2 engine and HDMI PHY are specific to Rockchip. No firmware call hands you a framebuffer like on a Pi.
+4. **Devices do not see the CPU cache.** Every DMA driver must clean, invalidate or map memory uncached.
+5. **Firmware stays in charge of some things.** Starting cores goes through PSCI. CPU, GPU and SD card clocks go through SCMI.
+6. **Control registers use a write mask.** Bits 31:16 select which of bits 15:0 change.
+
+## Numbers you need first
+
+| Item | Value |
 |---|---|
-| CPU | 4× Cortex-A76 up to 2.4 GHz (cpu4–7) and 4× Cortex-A55 up to 1.8 GHz (cpu0–3), 3 MB shared L3 |
-| GPU | Mali-G610, 4 cores, up to 1 GHz, Vulkan 1.4 with Mesa |
-| NPU | 3 cores, 6 TOPS at INT8 |
-| Memory | 4 to 32 GB LPDDR4X, 33.8 GB/s theoretical, shared by everything |
-| Storage | NVMe (PCIe 3.0 x4), eMMC socket, microSD, SPI flash for the bootloader |
-| Video | 2× HDMI out, 1× HDMI in, USB-C with DisplayPort wiring |
-| Network | 2× 2.5G Ethernet, no built-in Wi-Fi (M.2 E-key slot) |
-| Power | 5 V / 4 A over USB-C, about 3 to 10 W in use |
-
-## Five things to remember
-
-1. **Memory bandwidth is the usual limit**, not compute. Avoid copies.
-2. **Big and small cores differ by about 2.6 times** at full speed. Pin heavy threads to cpu4–7.
-3. **The GPU renders in tiles.** Clear on load, discard depth, and keep render passes long.
-4. **The kernel decides what works.** Vendor 6.1 supports the most hardware. Mainline has the open GPU driver, but no H.264 or H.265 encoder.
-5. **You cannot brick it with software.** MaskROM recovery is built into the chip.
-
-## Nova on this board
-
-Nova always enables `VK_EXT_descriptor_buffer`. On this GPU, Mesa supports that only in 27.0-devel, not in the stable 26.3.3. Build Mesa from its main branch or add a fallback to descriptor sets. Details in [`gpu.html`](gpu.html).
+| Debug serial (UART2) | 0xFEB50000, 1500000 8n1, transmit at 0x00, status at 0x14 (bit 5 = ready) |
+| Safe load address | 0x02000000. Below 0x100000 is locked by firmware |
+| Entry state | EL2, MMU off, device tree address in `x0` |
+| Interrupt controller | GICv3: distributor 0xFE600000, redistributors 0xFE680000 |
+| Timer | 24 MHz, interrupt 27 (virtual) |
+| Core numbers | MPIDR 0x000 to 0x300 are A55, 0x400 to 0x700 are A76 |
+| Clocks and resets | 0xFD7C0000, gates from +0x800, resets from +0xA00 |
+| Power domains | 0xFD8D8000 |
+| Pin functions | 0xFD5F0000 |
+| Blue LED | GPIO3_A6, high = on |
 
 ## Detailed pages
 
 | Page | Contents | Interactive part |
 |---|---|---|
-| [`board.html`](board.html) | Ports, controllers, GPIO | 40-pin header |
-| [`boot.html`](boot.html) | Boot chain, flashing, recovery | Boot simulator |
-| [`cpu-memory.html`](cpu-memory.html) | Clusters, caches, power, Arm C++ tips | Power and bandwidth calculators |
-| [`gpu.html`](gpu.html) | Tile rendering, drivers, Nova checklist | Load/store calculator |
-| [`npu.html`](npu.html) | RKNN, RKLLM, open driver | Model speed estimate |
-| [`media.html`](media.html) | Codecs, display, HDMI capture | |
-| [`software.html`](software.html) | Image choice, setup, tuning, four-week plan | Kernel chooser |
-| [`sources.html`](sources.html) | Sources, open questions, glossary | |
+| [`kernel.html`](kernel.html) | **The paper:** how devices connect, device catalogue, board chips, differences from the Pi 4 | Device filter, serial troubleshooter |
+| [`kernel-boot.html`](kernel-boot.html) | Entry state, load address, Image header, first output | |
+| [`kernel-memory.html`](kernel-memory.html) | Address map, RAM banks, cache and DMA rules | |
+| [`kernel-interrupts.html`](kernel-interrupts.html) | GICv3, timer, starting all cores | Interrupt path |
+| [`kernel-drivers.html`](kernel-drivers.html) | Clocks, resets, power, pins, GPIO, SCMI, SD card, display | |
+| [`workbench.html`](workbench.html) | Exact registers for 22 devices and every pin | Device, pin, address and crash lookup |
 
-Researched December 2026. None of the commands have been run on a real board.
+Background, mostly from the Linux side: [board and pins](board.html), [boot chain](boot.html), [CPU](cpu-memory.html), [GPU](gpu.html), [NPU](npu.html), [video](media.html), [setup](software.html), [sources](sources.html).
+
+Researched December 2026 from the Linux, U-Boot and Trusted Firmware source code. Nothing has been run on a real board.

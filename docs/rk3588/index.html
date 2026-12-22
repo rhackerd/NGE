@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
 </head><body>
-<nav class="scroll" aria-label="Guide pages"><a href="index.html" aria-current=page>Map</a><a href="board.html">Board and pins</a><a href="boot.html">Boot</a><a href="cpu-memory.html">CPU and memory</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html" aria-current=page>Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
 <style>
 .board{background:var(--bg);color:var(--ink);border-radius:14px;padding:14px;display:grid;gap:10px;margin-top:24px}
 .lane{display:flex;flex-wrap:wrap;gap:8px}.lane .b{flex:1 1 112px}
@@ -26,7 +26,7 @@
 .topics a:hover b{color:var(--hot)}.topics b{font:600 21px/1.2 "Barlow Semi Condensed",sans-serif;display:block;margin-bottom:4px}
 </style>
 <header class="band hero"><div>
-<h1>RK3588, by way of the Orange Pi 5 Plus</h1>
+<h1>The Orange Pi 5 Plus for kernel and driver work</h1>
 <p>One chip holds the CPU, GPU, AI accelerator, video engines and I/O, and they all share the same RAM. Click a block to see what it does, or pick a journey and follow the data.</p>
 <div class="row" id="journeys" role="group" aria-label="Journeys"></div>
 <div class="stage">
@@ -35,6 +35,18 @@
 </div></div></header>
 
 <section class="band"><div>
+<h2>Start here: kernel and drivers</h2>
+<p>Begin with the research paper. The other pages go into detail, with notes on where MoMiKernel's Pi 4 assumptions differ.</p>
+<div class="topics">
+<a href="kernel.html"><b>1. Research paper</b>How the board is built, every device and chip on it, and which drivers are easy or hard.</a>
+<a href="kernel-boot.html"><b>2. Boot handoff</b>Load address, Image header, EL2 setup and your first letter.</a>
+<a href="kernel-memory.html"><b>3. Memory</b>RAM banks, the address map, and cache rules for DMA.</a>
+<a href="kernel-interrupts.html"><b>4. Interrupts and cores</b>GICv3, the timer tick, and starting all eight cores.</a>
+<a href="kernel-drivers.html"><b>5. Drivers</b>Power, clocks, resets and pins, then LED, SD card, NVMe and display.</a>
+<a href="workbench.html"><b>Workbench</b>Look up any device, pin, address or crash code while you code.</a>
+</div></div></section>
+
+<section class="band tint"><div>
 <h2>The five ideas that explain most of it</h2>
 <div class="two">
 <div><h3>Everything shares one pool of memory</h3><p>There is no separate video RAM. CPU, GPU, NPU, video decoder and display all pull from the same LPDDR4X, about 34&nbsp;GB/s at the theoretical peak. Memory traffic, more than compute, is what usually limits this board.</p>
@@ -44,7 +56,7 @@
 <h3>Vendor or mainline is the big software choice</h3><p>Rockchip's 6.1 kernel supports nearly every block. Mainline Linux is cleaner and has the open GPU driver, but still has gaps, video encoding above all.</p></div>
 </div></div></section>
 
-<section class="band tint"><div>
+<section class="band"><div>
 <h2>The board in numbers</h2>
 <div class="nums">
 <div><b class="big">4 + 4</b><span>Cortex-A76 up to 2.4 GHz, Cortex-A55 up to 1.8 GHz</span></div>
@@ -56,12 +68,12 @@
 </div></div></section>
 
 <section class="band tint" style="padding-top:0"><div>
-<h2>Go deeper</h2>
-<p>Read them in this order the first time. Each page stands on its own afterwards.</p>
+<h2>Background on the hardware</h2>
+<p>How each part of the chip works, mostly seen from Linux.</p>
 <div class="topics">
 <a href="board.html"><b>Board and pins</b>What each port connects to, and a clickable 40-pin header.</a>
-<a href="boot.html"><b>Boot</b>From power-on to Linux, a boot simulator, and how to recover a dead board.</a>
-<a href="cpu-memory.html"><b>CPU and memory</b>Clusters, caches, voltage and power, and a memory budget calculator.</a>
+<a href="boot.html"><b>Boot chain</b>From power-on to Linux, a boot simulator, and how to recover a dead board.</a>
+<a href="cpu-memory.html"><b>CPU and caches</b>Clusters, caches, voltage and power, and a memory budget calculator.</a>
 <a href="gpu.html"><b>GPU and Vulkan</b>Tile rendering, drivers, and what the Nova engine needs to run here.</a>
 <a href="npu.html"><b>NPU</b>How it runs models, the two software stacks, and real LLM speeds.</a>
 <a href="media.html"><b>Video and display</b>Codecs, HDMI in and out, and zero-copy pipelines.</a>
@@ -117,7 +129,7 @@ const el=i=>document.getElementById(i),btn=k=>`<button type="button" class="b" d
 const lane=a=>`<div class="lane">${a.map(btn).join('')}</div>`;
 el('board').innerHTML=L.map(([t,x])=>Array.isArray(x[0])?`<div class="chip"><p class="cap">${t}</p>${x.map(lane).join('')}</div>`:`<p class="cap">${t}</p>${lane(x)}`).join('');
 el('journeys').innerHTML=Object.keys(J).map(k=>`<button type="button" aria-pressed="false" data-j="${k}">${k}</button>`).join('');
-const names={'board':'Board and pins','boot':'Boot','cpu-memory':'CPU and memory','gpu':'GPU and Vulkan','npu':'NPU','media':'Video and display'};
+const names={'board':'Board and pins','boot':'Boot chain','cpu-memory':'CPU and caches','gpu':'GPU and Vulkan','npu':'NPU','media':'Video and display'};
 let j=null,s=0;
 const more=k=>`<p><a href="${B[k][3]}.html">More in ${names[B[k][3]]}</a></p>`;
 function draw(k){
@@ -137,7 +149,7 @@ document.addEventListener('click',e=>{
   else if(b.dataset.b){j=null;draw(b.dataset.b)}
   else if(b.id==='nxt'||b.id==='prev'){const id=b.id;s+=id==='nxt'?1:-1;draw(J[j][s][0]);(el(id).disabled?el(id==='nxt'?'prev':'nxt'):el(id)).focus({preventScroll:true})}
 });
-j='Draw a game frame';s=2;draw('gpu');
+j='Switch the board on';s=1;draw('rom');
 
 const Q=[
 ['Why can the boot ROM not start Linux directly from an NVMe SSD?',['SSDs are too fast','It has no NVMe support, so a loader must come from SPI, eMMC or SD','NVMe needs 12 V'],1,'The boot ROM only reads simple storage. A bootloader on SPI flash then adds NVMe support.'],

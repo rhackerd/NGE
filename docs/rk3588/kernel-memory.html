@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>RK3588 memory for kernel writers</title>
+<meta name="claude:search" content="Physical memory map of the RK3588 for bare metal kernel work, including RAM banks and holes on 16 GB boards, device registers, secure regions, MoMiKernel's virtual address layout, cache attributes, and rules for DMA on a chip whose devices are not cache coherent.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html" aria-current=page>Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<header class="band hero"><div><h1>RAM has holes, and devices cannot see your cache</h1>
+<p>Those two facts cause most memory bugs on this chip. The rest of your memory code carries over well.</p></div></header>
+<section class="band"><div>
+<h2>Physical address map</h2>
+<table class="stack"><thead><tr><th>From</th><th>To</th><th>What</th><th>Map as</th></tr></thead><tbody>
+<tr><td>0x0</td><td>0x100000</td><td>Secure firmware</td><td>never map</td></tr>
+<tr><td>0x10F000</td><td>+0x100</td><td>SCMI messages to the firmware</td><td>uncached</td></tr>
+<tr><td>0x200000</td><td>0xF0000000</td><td>RAM, first bank</td><td>Normal</td></tr>
+<tr><td>0xF0000000</td><td>0xF5000000</td><td>PCIe windows below 4 GiB</td><td>Device</td></tr>
+<tr><td>0xFB000000</td><td>0xFF000000</td><td>Device registers</td><td>Device</td></tr>
+<tr><td>0xFF000000</td><td>0xFF100000</td><td>On-chip SRAM, partly secure</td><td>leave alone</td></tr>
+<tr><td>0x100000000</td><td>end of RAM</td><td>RAM above 4 GiB</td><td>Normal</td></tr>
+<tr><td>0x900000000</td><td>0xA50000000</td><td>PCIe, 64-bit windows and controllers</td><td>Device</td></tr>
+</tbody></table>
+<p>Look up any single address in the <a href="workbench.html#addr">address decoder</a>.</p>
+</div></section>
+<section class="band tint"><div>
+<h2 id="banks">RAM comes in several banks</h2>
+<p>Device registers take the space just below 4 GiB. On 16 GB boards, U-Boot also leaves out a gap at 0x3FC000000. This is a likely layout there:</p>
+<pre><code>0x000200000 - 0x0F0000000   3.7 GB
+0x100000000 - 0x3FC000000   11.9 GB
+0x3FC500000 - 0x3FFF00000   58 MB
+0x4F0000000 - 0x500000000   256 MB, moved up from below 4 GiB</code></pre>
+<p>That is already four, exactly your <code>MAX_ZONES</code>. Firmware with a secure OS cuts one more hole. U-Boot allows ten banks, so use 16. I ran your scanner on these four ranges and it reads them correctly.</p>
+<p>I built this list from U-Boot's code, not from a real 16 GB board. Your <code>mem</code> lines will show the truth.</p>
+<h3>Two smaller points</h3>
+<ul><li>The direct map covers whole banks, including <code>/reserved-memory</code> ranges inside them. A range marked <code>no-map</code> should be left out, because the CPU may read ahead into anything mapped as Normal.</li>
+<li>Some DMA engines only take 32-bit addresses. Your <code>palloc()</code> tries the lowest bank first, which helps, but offers no guarantee. Later, add a flag for "below 4 GiB".</li></ul>
+</div></section>
+<section class="band"><div>
+<h2>Your virtual layout still fits</h2>
+<table class="stack"><thead><tr><th>Virtual</th><th>Use</th><th>On this board</th></tr></thead><tbody>
+<tr><td>0xFFFFFF8000000000</td><td>Direct map, 64 GiB</td><td>Enough: RAM ends well below that, even with 32 GB</td></tr>
+<tr><td>0xFFFFFF9000000000</td><td>vmalloc, 128 GiB</td><td>All device mappings go here</td></tr>
+<tr><td>0xFFFFFFF000000000</td><td>Kernel image, plus physical address</td><td>Now at 0xFFFFFFF002000000</td></tr></tbody></table>
+<p>The identity map used while switching the MMU on also fits. The kernel is in GiB 0 and the UART in GiB 3, as on the Pi. Keep that table instead of freeing it: every other core needs it for its own switch.</p>
+</div></section>
+<section class="band tint"><div>
+<h2 id="dma">Devices do not see your cache</h2>
+<p>The device tree marks no device on this board as coherent. If the CPU writes a buffer, the bytes may sit in cache while the device reads old data from RAM. You choose one of two ways:</p>
+<div class="two"><div><h3>Map it uncached</h3><p>Use <code>Norm_NC</code>. Best for small structures both sides touch often: descriptor rings, command blocks, framebuffers. Your <code>fb.cpp</code> already does this correctly.</p></div>
+<div><h3>Clean and invalidate</h3><p>Keep the buffer cached and use <code>dc</code> instructions around each transfer. Best for bulk data, such as disk blocks.</p></div></div>
+<table class="stack"><thead><tr><th>Direction</th><th>Before starting</th><th>After it finishes</th></tr></thead><tbody>
+<tr><td>CPU to device</td><td><code>dc cvac</code>, then <code>dsb sy</code></td><td>nothing</td></tr>
+<tr><td>Device to CPU</td><td><code>dc civac</code>, then <code>dsb sy</code></td><td><code>dc civac</code>, then <code>dsb sy</code>, then read</td></tr></tbody></table>
+<ul><li>Cache lines are 64 bytes. Align DMA buffers to 64 and never share a line with other data.</li>
+<li>The second step after reading is needed because the CPU can prefetch old lines during the transfer.</li>
+<li>Put <code>dsb sy</code> before the register write that starts the device.</li>
+<li>The same applies to a core that is still running with its cache off. See <a href="kernel-interrupts.html#smp">starting the other cores</a>.</li></ul>
+<div class="note"><p><b>QEMU will not catch these bugs.</b> It has no cache model. Code that works there can still fail on the board, sometimes only now and then.</p></div>
+</div></section>
+<section class="band"><div>
+<h2>The cache loop in <code>boot.S</code></h2>
+<p>Your boot code throws away the whole data cache by set and way with <code>dc isw</code> (<code>boot.S:110</code>). On this board I would change it to <code>dc cisw</code>:</p>
+<ul><li>U-Boot has already flushed the caches, so the loop has little to do.</li>
+<li>The L3 is shared, and firmware is still resident. <code>isw</code> discards unsaved data; <code>cisw</code> writes it back first.</li>
+<li>At that point your kernel has written nothing yet, so writing back cannot overwrite your work.</li></ul>
+<p>Linux's boot rules go further and prefer maintenance by address over set and way.</p>
+<h2 style="margin-top:32px">Which memory type to use</h2>
+<table class="stack"><thead><tr><th>Memory</th><th>Your attribute</th><th>Shareability</th></tr></thead><tbody>
+<tr><td>Normal RAM</td><td><code>Norm</code></td><td>Inner</td></tr>
+<tr><td>Device registers</td><td><code>Dev_nGnRE</code></td><td>None (ignored for Device)</td></tr>
+<tr><td>GIC registers</td><td><code>Dev_nGnRnE</code></td><td>None (ignored for Device)</td></tr>
+<tr><td>Framebuffer, DMA rings, SCMI page</td><td><code>Norm_NC</code></td><td>Outer</td></tr></tbody></table>
+<p>With <code>Dev_nGnRE</code> a write can still be on its way when the next instruction runs. If the order matters, for example when clearing an interrupt, read the register back.</p>
+<p class="src">Sources: U-Boot <code>rk3588.c</code> and <code>sdram.c</code>, the Linux device tree compiled for this board, Trusted Firmware <code>secure.c</code>, Linux <code>booting.rst</code>, and MoMiKernel's own code. The cache maintenance rules are standard Arm practice from general knowledge.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="kernel-boot.html">Back: Boot handoff</a><a href="kernel-interrupts.html">Next: Interrupts and cores</a></div></section>
+<script src="site.js"></script>
+
+</body></html>

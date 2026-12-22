@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Writing RK3588 drivers for MoMiKernel</title>
+<meta name="claude:search" content="How to switch on and drive RK3588 hardware from a custom kernel. Explains write-mask registers, power domains, clock gates, resets, pin mux and GPIO, firmware clocks over SCMI, then a recommended order of drivers from LED to SD card, NVMe and display.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html" aria-current=page>Drivers</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<header class="band hero"><div><h1>Power, clock, reset, pins. Then the device.</h1>
+<p>On the Pi, firmware hides most of this. On RK3588 a block does nothing until you switch it on, and touching one that is off can freeze the core.</p></div></header>
+<section class="band"><div>
+<h2>Write-mask registers</h2>
+<p>Most control registers on this chip share one trick. The upper 16 bits say which of the lower 16 bits your write may change:</p>
+<pre><code>constexpr u32 masked(u32 mask, u32 val) { return (mask &lt;&lt; 16) | (val &amp; mask); }
+
+reg = masked(1u &lt;&lt; 6, 1u &lt;&lt; 6);   // set bit 6, leave the rest alone
+reg = masked(1u &lt;&lt; 6, 0);         // clear bit 6</code></pre>
+<p>So you need no read first and no lock. If you forget the upper half, the write does nothing at all. That is the most common first mistake.</p>
+<h2 style="margin-top:32px">Four switches before a device answers</h2>
+<table class="stack"><thead><tr><th>Switch</th><th>Where</th><th>To turn it on</th></tr></thead><tbody>
+<tr><td>1. Power domain</td><td>PMU, 0xFD8D8000</td><td>Write 0 to its bit at 0x14C or 0x150, wait until it reports on, then release the bus idle request</td></tr>
+<tr><td>2. Clock gate</td><td>CRU, 0xFD7C0000 + 0x800 + 4n</td><td>Write <b>0</b>. The bit means "stopped"</td></tr>
+<tr><td>3. Reset</td><td>CRU, 0xFD7C0000 + 0xA00 + 4n</td><td>Write 1, wait a few µs, write <b>0</b> to release</td></tr>
+<tr><td>4. Pins</td><td>IOC, 0xFD5F0000</td><td>4 bits per pin choose the function. 0 is GPIO</td></tr></tbody></table>
+<p>The <a href="workbench.html">workbench</a> gives the exact addresses and values for each device on this board. U-Boot leaves on whatever it used itself: the UART, and the storage it loaded you from. Those make the best first drivers.</p>
+</div></section>
+<section class="band tint"><div>
+<h2 id="gpio">GPIO: light the blue LED</h2>
+<p>The LED is on GPIO3_A6 and lights when the pin is high. Three writes do it:</p>
+<table class="stack"><thead><tr><th>Step</th><th>Address</th><th>Value</th></tr></thead><tbody>
+<tr><td>Function = GPIO</td><td>0xFD5F8064</td><td>0x0F000000</td></tr>
+<tr><td>Direction = output</td><td>0xFEC40008</td><td>0x00400040</td></tr>
+<tr><td>Level = high</td><td>0xFEC40000</td><td>0x00400040</td></tr></tbody></table>
+<p>Each GPIO bank has 32 pins, split over a low register (pins 0 to 15) and a high one 4 bytes later. Read all input levels at offset 0x70.</p>
+<p>GPIO0 is special. Pins B4 to D7 have two levels of mux: functions 8 and up need one write in PMU2_IOC and a second in BUS_IOC. The <a href="workbench.html#pin">pin tool</a> shows both.</p>
+</div></section>
+<section class="band"><div>
+<h2 id="scmi">Clocks that belong to the firmware</h2>
+<p>Some clocks are out of your reach: CPU, GPU, NPU and the SD card clock. You ask BL31 with SCMI, a small message in shared memory at 0x10F000 followed by an <code>smc</code>:</p>
+<table class="stack"><thead><tr><th>Offset</th><th>Field</th><th>Get a clock rate</th></tr></thead><tbody>
+<tr><td>0x04</td><td>Status</td><td>0</td></tr><tr><td>0x10</td><td>Flags</td><td>0, so you wait for the answer</td></tr>
+<tr><td>0x14</td><td>Length</td><td>8 (header plus one word)</td></tr><tr><td>0x18</td><td>Header</td><td><code>6 | (0x14 &lt;&lt; 10)</code>: "rate get", clock protocol</td></tr>
+<tr><td>0x1C</td><td>Data</td><td>Clock number: 0 for the small cores, 9 for the SD card</td></tr></tbody></table>
+<p>Then call <code>smc</code> with 0x82000010 in <code>x0</code>. The answer replaces the data: a status word (0 is good), then the rate in two halves. Asking for clock 0 is a harmless first test.</p>
+</div></section>
+<section class="band tint"><div>
+<h2>Drivers in a sensible order</h2>
+<table class="stack"><thead><tr><th>Driver</th><th>Why now</th><th>You are done when</th><th>Watch out for</th></tr></thead><tbody>
+<tr><td><b>UART receive</b></td><td>Gives you a shell</td><td>Typed letters echo from an interrupt</td><td>Reading the byte clears the interrupt. Interrupt type 7 means "busy": read the status at 0x7C</td></tr>
+<tr><td><b>GPIO</b></td><td>LED, buttons, card detect</td><td>The LED blinks from the tick</td><td>The write mask</td></tr>
+<tr><td><b>Watchdog</b></td><td>Recovers a hung board</td><td>A deliberate hang restarts it</td><td>Once started, it cannot normally be stopped</td></tr>
+<tr><td><b>I2C</b></td><td>Simple protocol, real chip</td><td>The RTC on I2C6, address 0x51, returns seconds from register 2</td><td>A set bit 7 there means the time is not valid</td></tr>
+<tr><td><b>SPI, power chip</b></td><td>Control voltages</td><td>You can read the RK806</td><td><b>Read only at first.</b> A wrong voltage can damage the board</td></tr>
+<tr><td><b>SD card</b></td><td>First storage</td><td>Sector 0 ends in 55 AA</td><td>Start with the FIFO, add DMA later</td></tr>
+<tr><td><b>PCIe and NVMe</b></td><td>Fast disk, clean interface</td><td>You read the drive's name</td><td>PHY setup is the hard part</td></tr>
+<tr><td><b>USB host</b></td><td>Keyboard</td><td>A keypress arrives</td><td>A whole stack: controller, hub, HID</td></tr>
+<tr><td><b>Display</b></td><td>Your SI interface on a real screen</td><td>Your colour bars show</td><td>See below</td></tr></tbody></table>
+</div></section>
+<section class="band"><div>
+<h2 id="sd">SD card, step by step</h2>
+<p>The controller is a DesignWare MMC at 0xFE2C0000. If U-Boot loaded your kernel from the card, power, pins and clock already work. Use that: read one sector before you write any setup code.</p>
+<ol><li><b>Check it is alive.</b> Read <code>VERID</code> at 0x6C. The low 16 bits are the version. From 0x240A on, the data FIFO is at 0x200.</li>
+<li><b>Reset the FIFO.</b> Set bit 1 of <code>CTRL</code> (0x00) and wait for it to clear.</li>
+<li><b>Describe the transfer.</b> <code>BLKSIZ</code> (0x1C) = 512, <code>BYTCNT</code> (0x20) = 512.</li>
+<li><b>Clear old events.</b> Write 0xFFFFFFFF to <code>RINTSTS</code> (0x44).</li>
+<li><b>Send command 17, read one block.</b> Sector number in <code>CMDARG</code> (0x28), then <code>CMD</code> (0x2C) = <code>17</code> plus bits 6 (expect answer), 8 (check CRC), 9 (data), 13 (wait for earlier data), 29 (hold register) and 31 (start).</li>
+<li><b>Read the data.</b> While <code>STATUS</code> (0x48) bits 29:17 are not zero, read words from 0x200 until you have 128. <code>RINTSTS</code> bit 3 means done. Bits 6 to 9 and 15 are errors.</li></ol>
+<p>Then write the full start-up: clock at 400 kHz, commands 0, 8, 55 with 41, 2, 3, 7, and a faster clock. To change the clock you set <code>CLKENA</code> and <code>CLKDIV</code> and send an "update clock" command, bit 21, each time. The base clock comes through SCMI.</p>
+<p>When you add DMA: this controller may only take 32-bit addresses. Check <code>HCON</code> (0x70) bit 27, keep buffers below 4 GiB, and follow the <a href="kernel-memory.html#dma">cache rules</a>.</p>
+</div></section>
+<section class="band tint"><div>
+<h2 id="display">Display: choose your route</h2>
+<p>The Pi hands you a framebuffer after one message. RK3588 has no such service. A picture needs the VOP2 display engine, an HDMI controller, its analogue PHY, clocks, and the monitor's mode, all set by you.</p>
+<table class="stack"><thead><tr><th>Route</th><th>Effort</th><th>Notes</th></tr></thead><tbody>
+<tr><td>QEMU <code>ramfb</code></td><td>Low</td><td>A framebuffer on the <code>virt</code> machine. Lets you build the GUI on top of <code>SI</code> now, without the board</td></tr>
+<tr><td>UEFI firmware, <code>edk2-rk3588</code></td><td>Medium</td><td>Supports this board and sets up HDMI, then offers a framebuffer. Your kernel needs a small UEFI entry</td></tr>
+<tr><td>Vendor U-Boot with a boot logo</td><td>Medium</td><td>Rockchip's older U-Boot can leave a picture on the screen. You would take over its buffer</td></tr>
+<tr><td>Your own driver</td><td>High</td><td>Full control. Study Linux's VOP2, HDMI and PHY drivers first</td></tr></tbody></table>
+<p>Mainline U-Boot is not an option: its Rockchip display code has no RK3588 support. Whichever route you pick, it ends in <code>SI_Add()</code>, so nothing above it changes. I suggest <code>ramfb</code> first, then UEFI.</p>
+</div></section>
+<section class="band"><div>
+<h2>Let the device tree find your drivers</h2>
+<p>Addresses as constants are fine for the first few drivers. After that, a table is less work and also lets one image run on several boards:</p>
+<pre><code>struct Driver { const char* compatible; bool (*probe)(const FdtNode&amp;); };
+
+static const Driver drivers[] = {
+    { "snps,dw-apb-uart",        uart_probe },
+    { "rockchip,gpio-bank",      gpio_probe },
+    { "rockchip,rk3288-dw-mshc", sdmmc_probe },
+};</code></pre>
+<p>Walk the tree once the MMU is on, skip nodes whose <code>status</code> is not <code>okay</code>, and match <code>compatible</code>. You need to follow references (phandles) for clocks and interrupts, so build a phandle lookup early.</p>
+<h3>How to read a Linux driver for this</h3>
+<ol><li>Take the <code>compatible</code> string from the <a href="workbench.html">workbench</a> and search for it in the Linux source.</li>
+<li>Read the register list at the top, then <code>probe</code>. Ignore the framework code.</li>
+<li>Compare with U-Boot's driver for the same chip. It is shorter and polls, like your first version will.</li>
+<li>MoMiKernel is GPL-2.0-only, so you may reuse GPL-2.0 code. Keep the original copyright lines.</li></ol>
+<p class="src">Sources: Linux <code>pinctrl-rockchip.c</code>, <code>gpio-rockchip.c</code>, <code>clk-rk3588.c</code>, <code>rst-rk3588.c</code>, <code>pm-domains.c</code>, <code>dw_mmc.h</code>, <code>rtc-hym8563.c</code>; Trusted Firmware SCMI code; U-Boot <code>drivers/video/rockchip</code>; the edk2-rk3588 readme. The SD card start-up commands, <code>ramfb</code> and the vendor logo route are from general knowledge. None of this has run on the board.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="kernel-interrupts.html">Back: Interrupts and cores</a><a href="workbench.html">Next: Workbench</a></div></section>
+<script src="site.js"></script>
+
+</body></html>

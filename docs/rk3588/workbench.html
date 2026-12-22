@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>RK3588 driver workbench</title>
+<meta name="claude:search" content="Interactive lookup for RK3588 kernel work. Pick a device to get its address, interrupt number, clock, reset, power and pin settings; build pin mux and GPIO writes; decode a physical address; and decode an ESR and FAR value from a MoMiKernel crash.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="workbench.html" aria-current=page>Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<style>
+.wb{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:32px;align-items:start}@media(max-width:760px){.wb{grid-template-columns:minmax(0,1fr)}}
+.wb select,.wb input{width:100%;min-height:44px;padding:8px 12px;margin:4px 0 14px;border:1.5px solid var(--ink);border-radius:6px;background:var(--bg);color:var(--ink)}
+.wb input{font-family:ui-monospace,Menlo,Consolas,monospace}.wb td code{white-space:normal}
+</style>
+<header class="band hero"><div><h1>Look it up instead of digging for it</h1>
+<p>Every number here was extracted from the Linux source for this exact board. Values are ready to write from your kernel.</p></div></header>
+<section class="band"><div><h2 id="dev">Device card</h2>
+<div class="wb"><div><label for="d">Device</label><select id="d"></select><div id="dn"></div></div><div id="dc" aria-live="polite"></div></div></div></section>
+<section class="band tint"><div><h2 id="pin">Pin tool</h2>
+<div class="wb"><div><label for="p">Pin</label><select id="p"></select><label for="f">Function</label><select id="f"></select><div id="pn"></div></div><div id="pc" aria-live="polite"></div></div></div></section>
+<section class="band"><div><h2 id="addr">What is at this address?</h2>
+<div class="wb"><div><label for="a">Physical address</label><input id="a" value="0xFEB50014" spellcheck="false" autocomplete="off"></div><div id="ac" aria-live="polite"></div></div></div></section>
+<section class="band tint"><div><h2 id="esr">Crash decoder</h2>
+<p>Paste the two values from MoMiKernel's exception output.</p>
+<div class="wb"><div><label for="e">ESR</label><input id="e" value="0x86000006" spellcheck="false" autocomplete="off"><label for="r">FAR</label><input id="r" value="0xfffffff000086b58" spellcheck="false" autocomplete="off"></div><div id="ec" aria-live="polite"></div></div>
+<p class="src">The example is the real crash I got when the image was loaded at the wrong address. Data sources: the compiled Linux device tree, <code>clk-rk3588.c</code>, <code>rst-rk3588.c</code>, <code>pm-domains.c</code>, the RK3588 pin tables and Trusted Firmware's address list. Notes under "First check" and the ESR meanings are from general knowledge.</p></div></section>
+<section class="band tint"><div class="next"><a href="kernel-drivers.html">Back: Drivers</a><a href="board.html">Next: Board and pins</a></div></section>
+<script src="site.js"></script><script src="workbench-data.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),hx=(n,w=8)=>'0x'+BigInt(n).toString(16).toUpperCase().padStart(w,'0'),c=s=>`<code>${s}</code>`;
+const CRU=0xFD7C0000,PMU=0xFD8D8000;
+const mask=(b,v)=>hx((BigInt(b)<<16n)|BigInt(v));
+const tbl=(h,r)=>`<table class="stack"><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${r.map(x=>`<tr>${x.map((y,i)=>`<td data-l="${h[i]}">${y}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+const N={uart2:['UART2, debug console','Line status at 0x14 reads 0x60 when idle.'],gic:['GICv3 interrupt controller','GICD_TYPER at 0x04 is not zero.'],gpio3:['GPIO bank 3 (blue LED)','The version at 0x78 is 0x01000C2B, 0x0101157C or 0x010219C8.'],gpio0:['GPIO bank 0','The version at 0x78 is 0x01000C2B, 0x0101157C or 0x010219C8.'],wdt:['Watchdog','Write 0x76 to 0x0C to feed it. Do not set the enable bit until you mean it.'],i2c6:['I2C6 (clock chip, USB-C)','Read register 2 of address 0x51: seconds in BCD.'],i2c0:['I2C0 (big core regulators)','Read only. These set the A76 voltages.'],spi2:['SPI2 (RK806 power chip)','Read only at first. It controls most voltages.'],saradc:['ADC (buttons)','Channel 1 falls when Recovery is pressed.'],tsadc:['Temperature sensor','A sane reading is 30 to 60 °C at idle.'],pwm2:['PWM2 (green LED)','This block sits inside a page shared by four PWMs. Map the page, not the block.'],sdmmc:['SD card','Version at 0x6C. See the driver page for the first read.'],sdhci:['eMMC','A standard SDHCI. Capabilities at 0x40 are not zero.'],sfc:['SPI flash controller','Read the flash ID with command 0x9F. Do not write: your bootloader lives here.'],dmac0:['DMA engine (PL330)','Not needed until UART or audio DMA.'],pcie3x4:['PCIe x4 (NVMe slot)','After link-up, the vendor ID in config space is not 0xFFFF.'],pcie2x1l1:['PCIe x1, controller 1 (2.5G Ethernet)','Expect vendor 0x10EC, Realtek.'],usb_host0_ehci:['USB 2 host 0','Standard EHCI. The version word is 0x0100 at offset 2.'],usb_host1_xhci:['USB 3 host (Type-A)','Standard xHCI behind a DWC3 wrapper.'],vop:['VOP2 display engine','Version register at 0x04, after power and clocks are on.'],hdmi0:['HDMI output 0','Needs VOP2 and the PHY before anything shows.'],gpu:['Mali-G610 GPU','The ID register at 0x00, after power is on.']};
+$('d').innerHTML=Object.keys(N).map(k=>`<option value="${k}">${N[k][0]}</option>`).join('');
+const pinN=(b,p)=>`GPIO${b}_${'ABCD'[p>>3]}${p&7}`;
+function mux(b,p,fn){const s=(p%4)*4,o=(p>>2)*4,v=n=>mask(0xF<<s,n<<s),I=0xFD5F0000+b*32;
+  if(b)return[[I+0x8000+o,v(fn)]];
+  if(p<12)return[[I+o,v(fn)]];
+  return fn<8?[[I+o+0x4000-0xC,v(fn)]]:[[I+o+0x4000-0xC,v(8)],[I+o+0x8000,v(fn)]]}
+function dev(){const k=$('d').value,d=DEV[k];$('dn').innerHTML=`<h3>First check</h3><p>${N[k][1]}</p><h3>Linux name</h3><p>${d.compat.map(c).join(' ')}</p>`;
+  let h=tbl(['Registers','Size'],d.reg.map(r=>[c(hx(r[0])),c(hx(r[1],1))]));
+  if(d.irq.length&&k!='gic')h+=tbl(['Interrupt','Device tree','GIC number'],d.irq.map((q,i)=>[(d.irqn[i]||'main'),`${q[0]} ${q[1]}`,`<b>${q[1]+(q[0]=='SPI'?32:16)}</b>`]));
+  if(d.pd){const p=PD[d.pd],r=[[`Power on ${d.pd}`,c(hx(PMU+p.pwr[0])),c(mask(1<<p.pwr[1][0],0))]];
+    if(p.rep.length)r.push(['Wait until set',c(hx(PMU+0x290)),`bit ${p.rep[0]}`]);
+    if(p.req[1].length){r.push(['Release bus idle',c(hx(PMU+p.req[0])),c(mask(p.req[1].reduce((a,b)=>a|1<<b,0),0))]);r.push(['Wait until clear',c(hx(PMU+0x120)),'bit '+p.idle.join(', ')])}
+    h+='<h3>1. Power</h3>'+tbl(['Step','Address','Value'],r)}
+  const cl=d.clk.map(x=>!x[2]?[x[1],'from another block, not a CRU gate','']:x[2][0]=='scmi'?[x[1],'ask the firmware (SCMI)',`clock ${x[2][1]}`]:[x[1],c(hx(CRU+x[2][0])),c(mask(1<<x[2][1],0))]);
+  if(cl.length)h+='<h3>2. Clocks on</h3>'+tbl(['Clock','Address','Value'],cl);
+  if(d.rst.length)h+='<h3>3. Reset</h3>'+tbl(['Reset','Address','Assert, then release'],d.rst.map(x=>x[1]&&typeof x[1][0]=='number'?[x[0],c(hx(CRU+x[1][0])),c(mask(1<<x[1][1],1<<x[1][1]))+' '+c(mask(1<<x[1][1],0))]:[x[0],'in another block','']));
+  const ps=d.pins.flatMap(g=>g[1]);if(ps.length)h+='<h3>4. Pins</h3>'+tbl(['Pin','Function','Writes'],ps.map(q=>[pinN(q[0],q[1]),q[2],mux(...q).map(w=>c(hx(w[0]))+' = '+c(w[1])).join('<br>')]));
+  $('dc').innerHTML=h}
+$('d').onchange=dev;dev();
+let o='';for(let b=0;b<5;b++)for(let p=0;p<32;p++)o+=`<option value="${b},${p}">${pinN(b,p)}</option>`;$('p').innerHTML=o;$('p').value='3,6';
+const key=()=>{const[b,p]=$('p').value.split(',').map(Number);return[b,p,`${b}${'ABCD'[p>>3]}${p&7}`]};
+function pins(){const[,,k]=key(),g=PINS[k]||{};$('f').innerHTML='<option value="0">0: GPIO</option>'+Object.keys(g).map(n=>`<option value="${n}">${n}: ${g[n].slice(0,3).join(', ')}</option>`).join('');const u=USED[k];$('f').value=u&&g[u[0]]?u[0]:0;pin()}
+function pin(){const[b,p,k]=key(),fn=+$('f').value,u=USED[k],G=[0xFD8A0000,0xFEC20000,0xFEC30000,0xFEC40000,0xFEC50000][b],bit=1<<(p%16),hi=p>15?4:0;
+  $('pn').innerHTML=`<p>${u&&u[0]?`This board uses it for ${c(u[1])}.`:u?`This board uses it as a GPIO (${c(u[1])}).`:'Linux selects no special function for it on this board. It may still be wired as a plain GPIO, like the blue LED on GPIO3_A6.'}</p><p>GPIO number ${b*32+p}</p>`;
+  const r=mux(b,p,fn).map((w,i)=>[i?'Second mux level':'Select function',c(hx(w[0])),c(w[1])]);
+  if(!fn)r.push(['Make it an output',c(hx(G+8+hi)),c(mask(bit,bit))],['Set high',c(hx(G+hi)),c(mask(bit,bit))],['Set low',c(hx(G+hi)),c(mask(bit,0))],['Make it an input',c(hx(G+8+hi)),c(mask(bit,0))],['Read the level',c(hx(G+0x70)),`bit ${p}`]);
+  $('pc').innerHTML=tbl(['Action','Address','Value'],r)+'<p>Pull-ups, drive strength and I/O voltage are separate settings and not shown.</p>'}
+$('p').onchange=pins;$('f').onchange=pin;pins();
+const num=s=>{try{return BigInt(s.trim().replace(/^(?!0x)(?=.*[a-f])/i,'0x'))}catch{return null}};
+function where(n){const a=Number(n);
+  if(a<0x100000)return'Secure firmware memory. The hardware blocks you here.';
+  if(a>=0x10F000&&a<0x10F100)return'SCMI shared page, for messages to the firmware.';
+  if(a<0x200000)return'Reserved below the first RAM bank.';
+  if(a<0xF0000000)return'RAM, first bank.';
+  let m=null;for(const x of BLK)if(a>=x[0]&&(x[1]?a<x[0]+x[1]:a<x[0]+0x1000)&&(!m||x[1]&&x[1]<=m[1]))m=x;
+  if(m)return`<b>${m[2]}</b>${m[3]!=m[2]&&m[3]!='firmware name'?` (${m[3]})`:''}, base ${c(hx(m[0]))}, offset <b>${hx(a-m[0],1)}</b>`;
+  if(a>=0x100000000&&a<0x900000000)return'RAM above 4 GiB, if your board has that much.';
+  const b=BLK.filter(x=>x[0]<=a).pop();return`No known block. The nearest one below is ${b?`${c(b[2])} at ${c(hx(b[0]))}`:'none'}.`}
+$('a').oninput=()=>{const n=num($('a').value);$('ac').innerHTML=n==null?'<p>Enter a hexadecimal address.</p>':`<p>${where(n)}</p>`};$('a').oninput();
+const EC={0:'Unknown instruction',1:'Trapped WFI or WFE',7:'Vector instruction while disabled',0xE:'Illegal execution state',0x15:'SVC call',0x18:'Trapped system register access',0x20:'Instruction abort from user mode',0x21:'Instruction abort: the CPU could not fetch code',0x22:'Misaligned program counter',0x24:'Data abort from user mode',0x25:'Data abort: a load or store failed',0x26:'Misaligned stack pointer',0x2F:'SError: an earlier access failed',0x3C:'BRK instruction'};
+const FS=n=>{const l=n&3;return n<4?`Address size fault, level ${l}`:n<8?`Translation fault, level ${l}: nothing is mapped there`:n>=9&&n<12?`Access flag fault, level ${l}`:n>=13&&n<16?`Permission fault, level ${l}: mapped, but not for this kind of access`:n==0x10?'External abort: the bus rejected it':n>=0x14&&n<0x18?`External abort while reading page tables, level ${l}`:n==0x21?'Alignment fault':n==0x30?'TLB conflict':n==0x35?'Unsupported exclusive or atomic access':'Other fault'};
+const T={trans:'Check whether the address was ever mapped, or was calculated from a null pointer.',perm:'Common causes: writing to .text or .rodata, or running code from data.',ext:'The address is mapped, but the hardware refused. Suspect a device without power or clock, or secure memory.',align:'Device memory and memory with the MMU off need aligned access.'};
+function region(f){
+  if(f<0x1000n)return'Close to zero: a null pointer.';
+  if(f>=0xFFFFFFF000000000n)return`Kernel image area, physical ${c(hx(f-0xFFFFFFF000000000n))}. The Orange Pi image starts at physical ${c('0x02000000')}. An address far from there means the load and link addresses differ.`;
+  if(f>=0xFFFFFFB000000000n)return'Between vmalloc and the kernel image. Nothing is ever mapped here.';
+  if(f>=0xFFFFFF9000000000n)return'vmalloc area: device mappings. Perhaps used after vfree, or past the end.';
+  if(f>=0xFFFFFF8000000000n){const p=f-0xFFFFFF8000000000n;return`Direct map, physical ${c(hx(p))}: ${where(p)}`}
+  if(f<0x8000000000n)return`A low address. After the jump, these are no longer mapped. As a physical address: ${where(f)}`;
+  return'Outside both address ranges. Probably a corrupted pointer.'}
+function esr(){const e=num($('e').value),f=num($('r').value);if(e==null||f==null){$('ec').innerHTML='<p>Enter two hexadecimal values.</p>';return}
+  const ec=Number(e>>26n&63n),i=Number(e&0x1FFFFFFn),ab=[0x20,0x21,0x24,0x25].includes(ec),s=i&63,r=[['What',EC[ec]||'Reserved or rare'],['Class',hx(ec,2)]];
+  if(ab){r.push(['Why',FS(s)]);if(ec>0x23)r.push(['Access',i&64?'write':'read']);if(!(i&1024))r.push(['Where',region(f)]);
+    r.push(['Next step',s>=4&&s<8?T.trans:s>=13&&s<16?T.perm:s>=0x10&&s<0x18?T.ext:s==0x21?T.align:'Look up the fault code in the Arm manual.'])}
+  else if(ec==0x18)r.push(['Next step','If ELR points to an ICC_ register, EL2 did not set ICC_SRE_EL2.']);
+  else if(ec==0)r.push(['Next step','Disassemble at ELR. An smc without firmware, or an ICC_ register without access, ends up here.']);
+  $('ec').innerHTML=tbl(['Field','Meaning'],r)}
+$('e').oninput=$('r').oninput=esr;esr();
+}
+</script>
+
+</body></html>

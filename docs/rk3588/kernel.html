@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Orange Pi 5 Plus hardware for driver writers</title>
+<meta name="claude:search" content="Research paper on the Orange Pi 5 Plus and RK3588 for people writing their own kernel and drivers. Explains how devices are connected, which parts follow public standards, which chips sit on which bus, how hard each driver is, and how the board differs from a Raspberry Pi 4.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html" aria-current=page>Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html">Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<style>
+.path{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}.path button{flex:1 1 130px;text-align:start;font-weight:600}
+#lt{min-height:6.5em}
+#sym{width:100%;max-width:640px}#fix{min-height:9em;margin-top:18px}
+</style>
+<header class="band hero"><div><h1>The Orange Pi 5 Plus, seen by a driver writer</h1>
+<p>RK3588 is mostly bought-in designs joined by Rockchip's own clocks, power and pin control. Learn that glue once, and many devices turn out to be familiar.</p></div></header>
+<section class="band"><div>
+<h2>The main findings</h2>
+<ul>
+<li><b>The glue is the hard part.</b> A device needs power, a clock, a released reset and the right pins before any register answers. Boot firmware does this only for the devices it uses itself.</li>
+<li><b>Many blocks follow public standards.</b> eMMC, USB, NVMe, the interrupt controller and the serial ports are standard or close to it. You can write those from public documents.</li>
+<li><b>Display is the opposite.</b> VOP2 and the HDMI PHY are specific to Rockchip and need hundreds of register settings.</li>
+<li><b>Devices do not see the CPU cache.</b> Every driver that uses DMA must handle this itself.</li>
+<li><b>Some clocks belong to the firmware.</b> The CPU, GPU, NPU and SD card clocks are changed by asking the firmware, not by writing registers.</li></ul>
+</div></section>
+<section class="band tint"><div>
+<h2>How the CPU reaches a device</h2>
+<p>Every device is a range of physical addresses. Between your write and the hardware there are six conditions. Click each one.</p>
+<div class="path" id="path"></div><div id="lt" aria-live="polite"></div>
+<p>The <a href="workbench.html">workbench</a> lists the exact registers for each device. The <a href="kernel-drivers.html">drivers page</a> explains them.</p>
+</div></section>
+<section class="band"><div>
+<h2>Device catalogue</h2>
+<p>Blocks inside the RK3588 that matter for a new kernel. "Standard" means a public document describes the register interface.</p>
+<div class="row" id="flt" role="group" aria-label="Filter by difficulty"></div>
+<table class="stack" id="cat"><thead><tr><th>Block</th><th>Address</th><th>Design</th><th>Standard?</th><th>Used on this board for</th><th>Effort</th></tr></thead><tbody></tbody></table>
+<p>Effort is my estimate for a first working version in a small kernel, not a measurement.</p>
+</div></section>
+<section class="band tint"><div>
+<h2>Chips on the board</h2>
+<p>These sit outside the RK3588, so you need the bus driver first. Each has its own datasheet.</p>
+<table class="stack"><thead><tr><th>Chip</th><th>Job</th><th>Connected to</th><th>Interrupt or control pin</th></tr></thead><tbody>
+<tr><td>RK806</td><td>Main power chip</td><td>SPI2, chip select 0, 1 MHz</td><td>GPIO0_A7, active low</td></tr>
+<tr><td>RK8602, RK8603</td><td>Voltage for the two A76 pairs</td><td>I2C0, 0x42 and 0x43</td><td></td></tr>
+<tr><td>RK8602</td><td>Voltage for the NPU</td><td>I2C1, 0x42</td><td></td></tr>
+<tr><td>HYM8563</td><td>Real-time clock</td><td>I2C6, 0x51</td><td>GPIO0_B0, active low</td></tr>
+<tr><td>FUSB302</td><td>USB-C power and direction</td><td>I2C6, 0x22</td><td>GPIO0_D3, active low</td></tr>
+<tr><td>ES8388</td><td>Audio codec</td><td>I2C7, 0x11, sound over I2S0</td><td></td></tr>
+<tr><td>2× RTL8125BG</td><td>2.5G Ethernet</td><td>PCIe 2.0, one lane each</td><td>resets GPIO3_B3 and GPIO4_A2</td></tr>
+<tr><td>SPI NOR flash</td><td>Bootloader</td><td>SFC at 0xFE2B0000</td><td></td></tr>
+<tr><td>M.2 M-key slot</td><td>NVMe drive</td><td>PCIe 3.0 x4</td><td>reset GPIO4_B6, power GPIO2_B6</td></tr>
+<tr><td>M.2 E-key slot</td><td>Wi-Fi card</td><td>PCIe 2.0 x1</td><td>reset GPIO4_A5</td></tr>
+<tr><td>microSD slot</td><td>Storage</td><td>SDMMC at 0xFE2C0000</td><td>card detect GPIO0_A4, active low</td></tr>
+<tr><td>LEDs, fan</td><td></td><td>GPIO3_A6 (blue), PWM2 (green), PWM3 (fan)</td><td></td></tr></tbody></table>
+<div class="note"><p><b>Treat the power chips as read-only at first.</b> A wrong value written to the RK806 or an RK860x sets a wrong voltage, which can damage the board. This is one of the few ways software can harm it.</p></div>
+</div></section>
+<section class="band"><div>
+<h2>What is different from the Raspberry Pi 4</h2>
+<p>I read your MoMiKernel source (commit <code>d0386db</code>) to see which Pi assumptions matter here. Its memory manager and file system are independent of the board.</p>
+<table class="stack"><thead><tr><th>Topic</th><th>Raspberry Pi 4</th><th>Orange Pi 5 Plus</th><th>Details</th></tr></thead><tbody>
+<tr><td>Load address</td><td>0x80000 is normal</td><td>Below 0x100000 is locked by firmware. U-Boot uses 0x02000000</td><td><a href="kernel-boot.html#address">Boot</a></td></tr>
+<tr><td>File format</td><td>Plain binary</td><td>Needs the 64-byte arm64 Image header</td><td><a href="kernel-boot.html#header">Boot</a></td></tr>
+<tr><td>Serial port</td><td>PL011, 0xFE201000</td><td>8250 type, 0xFEB50000, 1500000 baud</td><td><a href="kernel-boot.html#uart">Boot</a></td></tr>
+<tr><td>Interrupts</td><td>GIC-400 (GICv2)</td><td>GIC-600 (GICv3), through system registers</td><td><a href="kernel-interrupts.html">Interrupts</a></td></tr>
+<tr><td>Cores</td><td>4 equal, wait in a loop</td><td>4 small and 4 big, switched off until requested</td><td><a href="kernel-interrupts.html#smp">Cores</a></td></tr>
+<tr><td>Core number</td><td>MPIDR bits 7:0</td><td>MPIDR bits 15:8</td><td><a href="kernel-interrupts.html#smp">Cores</a></td></tr>
+<tr><td>RAM</td><td>A few ranges</td><td>Up to 10 banks reported by U-Boot</td><td><a href="kernel-memory.html#banks">Memory</a></td></tr>
+<tr><td>Firmware help</td><td>Mailbox gives clocks and a framebuffer</td><td>PSCI and SCMI: cores and a few clocks only</td><td><a href="kernel-drivers.html#scmi">Drivers</a></td></tr></tbody></table>
+</div></section>
+<section class="band tint"><div>
+<h2>A sensible order to write drivers</h2>
+<ol><li><b>Serial output</b>, then crash reports. They debug everything after them.</li>
+<li><b>Interrupt controller and timer.</b> Both are Arm standards and need no clock setup.</li>
+<li><b>GPIO and pin control.</b> An LED proves you understand the write-mask registers.</li>
+<li><b>Serial input</b>, for a small test shell.</li>
+<li><b>I2C with the clock chip.</b> Slow, simple and safe.</li>
+<li><b>SD card</b>, first without DMA.</li>
+<li><b>PCIe and NVMe</b>, then <b>USB</b>.</li>
+<li><b>Display</b> last.</li></ol>
+<h3>When the board stays silent</h3>
+<p>Pick what you see on the serial console.</p>
+<select id="sym" aria-label="What the serial console shows"></select><div id="fix" aria-live="polite"></div>
+</div></section>
+<section class="band"><div>
+<h2>How this was researched</h2>
+<p>Addresses, interrupts and pins come from the Linux device tree for this board, compiled and read by script. Behaviour comes from Linux, U-Boot and Trusted Firmware source code. I also tried the boot, interrupt and core start sequences in QEMU's <code>virt</code> machine, which has the same type of interrupt controller and firmware calls.</p>
+<p><b>Nothing here was run on a real Orange Pi 5 Plus.</b> QEMU has no model of the RK3588 and does not imitate caches. I did not have the chip's reference manual or the board schematic. See <a href="sources.html">sources</a>.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="index.html">Back: Map</a><a href="kernel-boot.html">Next: Boot handoff</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+const P=[['1. Address','The CPU writes to a physical address, for example 0xFEC40000. Map it as Device memory so writes are not cached, merged or reordered against each other.'],
+['2. Power domain','Large blocks such as the GPU, display, USB and PCIe can be switched off completely. The PMU at 0xFD8D8000 controls them. Simple blocks such as UART, I2C and GPIO are not in a domain you must switch.'],
+['3. Clock','A stopped clock means the device cannot answer, and the CPU may hang waiting. Gates live in the CRU at 0xFD7C0000. Writing 0 to a gate bit starts the clock.'],
+['4. Reset','A device held in reset ignores you. Release it through the CRU as well. Pulse the reset first to get a known starting state.'],
+['5. Pins','Most pins share several functions. The IOC at 0xFD5F0000 connects a pin to one of them. Without this the device works, but its signals never leave the chip.'],
+['6. Interrupt','The device raises a line to the GIC. The number in the device tree plus 32 is the number you enable.']];
+$('path').innerHTML=P.map((x,i)=>`<button type="button" data-i="${i}">${x[0]}</button>`).join('');
+const go=i=>{[...$('path').children].forEach((b,n)=>b.setAttribute('aria-pressed',n==i));$('lt').innerHTML=`<p>${P[i][1]}</p>`};
+$('path').onclick=e=>{const b=e.target.closest('button');b&&go(+b.dataset.i)};go(0);
+// block, address, design, standard, use, effort 1..3
+const C=[
+['UART2','0xFEB50000','Synopsys DW APB UART','Mostly: 16550','Debug console',1],
+['Generic timer','CPU registers','Arm','Yes: Arm manual','System tick',1],
+['Watchdog','0xFEAF0000','Synopsys DW WDT','No','Restart after a hang',1],
+['GPIO, 5 banks','0xFD8A0000, 0xFEC20000 up','Rockchip','No, but small','LED, buttons, resets',1],
+['Pin control','0xFD5F0000','Rockchip','No','Connects pins to devices',1],
+['GIC-600','0xFE600000','Arm','Yes: GICv3','All interrupts',2],
+['Clocks and resets','0xFD7C0000','Rockchip','No','Every device',2],
+['Power domains','0xFD8D8000','Rockchip','No','GPU, display, USB, PCIe',2],
+['I2C','0xFD880000, 0xFEA90000 up','Rockchip (rk3x)','Bus only','Clock chip, regulators, audio',2],
+['SPI','0xFEB00000 up','Rockchip','Bus only','Main power chip',2],
+['PWM','0xFD8B0000 up','Rockchip','No','Fan, green LED',1],
+['ADC','0xFEC10000','Rockchip','No','Recovery and MaskROM buttons',1],
+['Temperature sensor','0xFEC00000','Rockchip','No','Overheat protection',2],
+['DMA engine','0xFEA10000','Arm PL330','Yes: PL330 manual','Audio, serial',2],
+['Random numbers','0xFE378000','Rockchip','No','Seeds and keys',1],
+['SD card','0xFE2C0000','Synopsys DW MMC','Card protocol only','microSD',2],
+['eMMC','0xFE2E0000','Synopsys DWC MSHC','Yes: SDHCI','eMMC module',2],
+['SPI flash','0xFE2B0000','Rockchip SFC','Flash commands only','Bootloader',2],
+['PCIe 3.0 x4','0xFE150000','Synopsys DWC PCIe','Partly','NVMe drive',3],
+['PCIe 2.0 x1, three','0xFE170000 up','Synopsys DWC PCIe','Partly','Ethernet, Wi-Fi slot',3],
+['USB 2 hosts','0xFC800000, 0xFC880000','EHCI and OHCI','Yes: EHCI, OHCI','USB 2 ports',3],
+['USB 3','0xFC000000, 0xFC400000','Synopsys DWC3','Yes as host: xHCI','USB-C, USB 3 ports',3],
+['Audio','0xFE470000','Rockchip I2S/TDM','Bus only','Headphone jack',2],
+['Display engine','0xFDD90000','Rockchip VOP2','No','Both HDMI outputs',3],
+['HDMI out','0xFDE80000, 0xFDEA0000','Synopsys DW HDMI QP','Signal only','Two HDMI ports',3],
+['GPU','0xFB000000','Arm Mali-G610','No','3D, needs firmware',3],
+['NPU','0xFDAB0000','Rockchip','No','Neural networks',3]];
+const E=['','Small','Medium','Large'],F=['All','Small','Medium','Large'];
+const show=n=>{[...$('flt').children].forEach((b,i)=>b.setAttribute('aria-pressed',i==n));
+ $('cat').tBodies[0].innerHTML=C.filter(x=>!n||x[5]==n).map(x=>`<tr>${x.map((y,i)=>`<td data-l="${['Block','Address','Design','Standard?','Used for','Effort'][i]}">${i==5?E[y]:i==0?`<b>${y}</b>`:y}</td>`).join('')}</tr>`).join('')};
+$('flt').innerHTML=F.map((x,i)=>`<button type="button" data-n="${i}">${x}${i?' effort':''}</button>`).join('');
+$('flt').onclick=e=>{const b=e.target.closest('button');b&&show(+b.dataset.n)};show(0);
+const S=[
+['Nothing at all, not even from U-Boot',['Use the 3-pin debug header, 3.3 V levels, with TX and RX crossed.','Set the terminal to 1500000 baud, 8n1. Some USB adapters cannot go that fast.']],
+['Random characters',['The baud rate is wrong. It is 1500000, not 115200.']],
+['Bad Linux ARM64 Image magic!',['U-Boot found no <a href="kernel-boot.html#header">Image header</a> at the start of the file.']],
+['Starting kernel ... and then silence',['Try the <a href="kernel-boot.html#uart">four-instruction letter test</a> as the very first code.','If the letter appears, your serial driver is wrong. Status is at offset 0x14, and bit 5 means ready.','If it does not, check the load address and header.']],
+['Boots, then crashes at a function pointer',['The image was loaded at a different address from the one it was linked for.']],
+['No RAM found',['The device tree in the Linux source has no memory node. Use the one U-Boot passes in <code>x0</code>.']],
+['No timer interrupts',['Read CNTV_CTL_EL0. If bit 2 is set, the timer fired and the GIC setup is at fault.','Then follow the <a href="kernel-interrupts.html">interrupt path</a> station by station.']],
+['Other cores do not start',['Error -2: wrong core number. Use 0x100 up to 0x700, not 1 to 7.','Error -9: the entry address must be physical.']],
+['Freezes when a driver touches a device',['The block probably has no clock or power. Look it up in the <a href="workbench.html">workbench</a>.']],
+['An exception with ESR and FAR',['Paste both into the <a href="workbench.html#esr">crash decoder</a>.']]];
+const s=$('sym');s.innerHTML=S.map((x,i)=>`<option value="${i}">${x[0]}</option>`).join('');
+s.onchange=()=>$('fix').innerHTML='<ul>'+S[s.value][1].map(t=>`<li>${t}</li>`).join('')+'</ul>';s.value=3;s.onchange();
+}
+</script>
+
+</body></html>

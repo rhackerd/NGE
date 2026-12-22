@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>RK3588 interrupts, timer and multi-core start</title>
+<meta name="claude:search" content="How to write a GICv3 driver for the RK3588 in MoMiKernel, turn on the Arm generic timer, and start all eight cores through PSCI. Covers interrupt numbering, setup order, the acknowledge loop, chip quirks, and an interrupt path walkthrough.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav class="scroll" aria-label="Guide pages"><a href="index.html">Map</a><a href="kernel.html">Research paper</a><a href="kernel-boot.html">Boot handoff</a><a href="kernel-memory.html">Memory</a><a href="kernel-interrupts.html" aria-current=page>Interrupts and cores</a><a href="kernel-drivers.html">Drivers</a><a href="workbench.html">Workbench</a><a href="board.html">Board and pins</a><a href="boot.html">Boot chain</a><a href="cpu-memory.html">CPU and caches</a><a href="gpu.html">GPU and Vulkan</a><a href="npu.html">NPU</a><a href="media.html">Video and display</a><a href="software.html">Setup and tuning</a><a href="sources.html">Sources</a></nav>
+<style>
+.path{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}.path button{flex:1 1 140px;text-align:start;font-weight:600}
+#pt{min-height:7.5em}
+</style>
+<header class="band hero"><div><h1>Interrupts, a tick, then eight cores</h1>
+<p>About 200 lines take you from "every exception is fatal" to a kernel that can react, keep time and use the whole chip.</p></div></header>
+<section class="band"><div>
+<h2>Follow one interrupt</h2>
+<p>Click through the path. A silent interrupt is always stuck at one of these stations.</p>
+<div class="path" id="path"></div><div id="pt" aria-live="polite"></div>
+<h3>Numbers</h3>
+<p>The device tree does not contain the number you program. Add an offset:</p>
+<table class="stack"><thead><tr><th>Kind</th><th>GIC number</th><th>Example</th></tr></thead><tbody>
+<tr><td>SGI, core to core</td><td>0 to 15</td><td>Use 0 to 7. The firmware reserves 8 to 15.</td></tr>
+<tr><td>PPI, private to a core</td><td>16 + n</td><td>Virtual timer, PPI 11 → <b>27</b></td></tr>
+<tr><td>SPI, shared devices</td><td>32 + n</td><td>UART2, SPI 333 → <b>365</b></td></tr></tbody></table>
+</div></section>
+<section class="band tint"><div>
+<h2>GICv3 setup</h2>
+<p>There are three parts. The distributor is shared. Each core has its own redistributor and its own CPU interface, which is made of system registers.</p>
+<div class="two"><div><h3>Once: distributor, 0xFE600000</h3><ol>
+<li>Write 0 to <code>GICD_CTLR</code>, wait for bit 31 to clear</li>
+<li>Read the line count from <code>GICD_TYPER</code></li>
+<li>Disable all SPIs, put them in group 1, give them priority 0xA0</li>
+<li>Write 0x13 to <code>GICD_CTLR</code>: affinity routing plus group 1</li></ol></div>
+<div><h3>Every core: redistributor, 0xFE680000</h3><ol>
+<li>Step through in 0x20000 steps. Find the one whose <code>GICR_TYPER</code> bits 63:32 match your MPIDR</li>
+<li>Clear bit 1 of <code>GICR_WAKER</code>, wait for bit 2 to clear</li>
+<li>In the second 64 KiB frame, set group and priority for 0 to 31</li>
+<li>Set <code>ICC_SRE_EL1</code> bit 0, <code>ICC_PMR_EL1</code> = 0xF0, <code>ICC_IGRPEN1_EL1</code> = 1</li></ol></div></div>
+<p>Enable a single interrupt in <code>ISENABLER</code>. Numbers below 32 use the redistributor, the rest the distributor. SPIs also need a target core in <code>GICD_IROUTER</code>.</p>
+<h3>Handling</h3>
+<pre><code>void handle_irq() {
+    for (;;) {
+        u64 iar;
+        asm volatile("mrs %0, S3_0_C12_C12_0\n\tdsb sy" : "=r"(iar));  // ICC_IAR1_EL1
+        const u32 id = iar &amp; 0xFFFFFF;
+        if (id &gt;= 1020) return;                                        // nothing left
+        if (g_handler[id]) g_handler[id](id);
+        asm volatile("msr S3_0_C12_C12_1, %0\n\tisb" :: "r"(iar));     // ICC_EOIR1_EL1
+    }
+}</code></pre>
+<p>Your <code>vectors.S</code> already saves everything needed and returns with <code>eret</code>. Only <code>exception_dispatch</code> changes: <code>(kind &amp; 3) == 1</code> is an IRQ.</p>
+<p>Devices here use level interrupts. If a handler does not clear the cause in the device, the interrupt fires again at once and the kernel appears to freeze.</p>
+</div></section>
+<section class="band"><div>
+<h2>The tick</h2>
+<p>The Arm timer is inside each core. It needs no clock setup and runs at 24 MHz on this board. Read the rate from <code>CNTFRQ_EL0</code> rather than writing it into the code; QEMU uses 62.5 MHz.</p>
+<pre><code>msr cntv_tval_el0, x0     // fire in x0 ticks: 2,400,000 = 100 ms at 24 MHz
+msr cntv_ctl_el0, #1      // enable (value goes through a register)
+                          // then enable GIC interrupt 27 and: msr daifclr, #2</code></pre>
+<p>Writing <code>cntv_tval_el0</code> again in the handler both clears the interrupt and sets the next one.</p>
+</div></section>
+<section class="band tint"><div>
+<h2 id="smp">Start the other seven cores</h2>
+<p>On the Pi, the other cores may run into your boot code. Here they are powered off until you ask the firmware to start them.</p>
+<table class="stack"><thead><tr><th>Core</th><th>Type</th><th>MPIDR value</th><th>Your <code>&amp; 0xFF</code> gives</th></tr></thead><tbody>
+<tr><td>0 to 3</td><td>A55</td><td>0x000, 0x100, 0x200, 0x300</td><td>0, 0, 0, 0</td></tr>
+<tr><td>4 to 7</td><td>A76</td><td>0x400, 0x500, 0x600, 0x700</td><td>0, 0, 0, 0</td></tr></tbody></table>
+<p>With the current code, all eight would think they are core 0, share one stack and clear <code>.bss</code> again. PSCI has a neat answer: it passes a value of your choice in <code>x0</code>, so hand each core its number.</p>
+<pre><code>smc(0xC4000003,             // CPU_ON
+    0x100,                  // which core: its MPIDR value
+    entry_physical_address, // your secondary_entry, not a high address
+    1);                     // arrives in x0: "you are core 1"</code></pre>
+<h3>What the new core must do</h3>
+<ol><li>Run the same EL2 to EL1 macro. It starts at EL2 with the MMU off.</li>
+<li>Take its own stack. Raise <code>NUM_CORES</code> to 8 in <code>linker.ld</code>.</li>
+<li>Load MAIR, TCR, TTBR0 and TTBR1 from a small structure, then use your existing <code>mmu_enable_and_jump</code>.</li>
+<li>At the high address: install vectors, drop TTBR0, set up its own redistributor and timer.</li></ol>
+<div class="note"><p><b>Clean that structure to RAM first.</b> Core 0 writes it through its cache. The new core reads it with the cache off and may see old memory. Use <code>dc civac</code> and <code>dsb sy</code> before the <code>smc</code>. QEMU works without it; the board may not.</p></div>
+<h3>Now check your locks</h3>
+<p>The page allocator and slab have spinlocks. These do not, and need one before several cores use them: <code>VMM</code> (<code>valloc</code>, <code>vfree</code>, <code>map_range</code>), the VFS tree, the screen list in <code>SI.cpp</code>, and the console.</p>
+</div></section>
+<section class="band"><div>
+<h2>Quirks of this chip</h2>
+<ul><li><b>Two kinds of core.</b> The A55 and A76 differ in speed by about 2.6 times. Your scheduler should know which is which; read <code>MIDR_EL1</code>.</li>
+<li><b>Interrupt tables are not coherent.</b> If you later use the ITS for PCIe message interrupts, map its tables as non-shareable or uncached. Linux lists this as erratum 3588001.</li>
+<li><b>PCIe can wait for the ITS.</b> Each controller also has ordinary SPI lines. Start with those.</li>
+<li><b>GPIO interrupts are nested.</b> One SPI serves all 32 pins of a bank. Read the bank's status register at 0x50 to see which pin fired, and write to 0x60 to clear it.</li></ul>
+<p class="src">Sources: Linux <code>arm-gic-v3.h</code>, <code>irq-gic-v3.c</code>, <code>irq-gic-v3-its.c</code>, <code>gpio-rockchip.c</code> and the device tree; Trusted Firmware <code>rk3588_def.h</code>, <code>plat_topology.c</code> and <code>psci_common.c</code>. The setup sequence, tick and core start ran on QEMU's GICv3, not on the board.</p>
+</div></section>
+<section class="band tint"><div class="next"><a href="kernel-memory.html">Back: Memory</a><a href="kernel-drivers.html">Next: Drivers</a></div></section>
+<script src="site.js"></script>
+<script>
+{
+const P=[['1. Device','The device raises its line. Many have a mask register that must allow it, such as IER on the UART.','Read the device\'s own interrupt status register.'],
+['2. Distributor','For shared interrupts only. It checks enable, group, priority and target core. Private timers skip this station.','Read GICD_ISPENDR (0x200). A set bit means the signal arrived.'],
+['3. Redistributor','One per core. It must be awake. For numbers 0 to 31 it holds the enable, group and priority bits.','Read GICR_WAKER. Bits 1 and 2 must both be 0.'],
+['4. CPU interface','System registers in the core. Group 1 must be on, and the priority must beat the mask.','Read ICC_HPPIR1_EL1. It names the highest pending interrupt, or 1023.'],
+['5. PSTATE.I','The core\'s own mask. It is set when you enter the kernel and inside every handler.','Read DAIF. Bit 7 must be 0.'],
+['6. Vector','The core jumps to VBAR_EL1 + 0x280, which is VENTRY 5 in vectors.S.','If the kernel dies here, check that VBAR holds the high address.'],
+['7. Handler','Acknowledge, handle, clear the cause in the device, then signal the end.','If it fires for ever, the cause was not cleared.']];
+const p=document.getElementById('path'),t=document.getElementById('pt');
+p.innerHTML=P.map((x,i)=>`<button type="button" data-i="${i}">${x[0]}</button>`).join('');
+const go=i=>{[...p.children].forEach((b,n)=>b.setAttribute('aria-pressed',n==i));t.innerHTML=`<p>${P[i][1]}</p><p><b>Is it stuck here?</b> ${P[i][2]}</p>`};
+p.onclick=e=>{const b=e.target.closest('button');b&&go(+b.dataset.i)};go(0);
+}
+</script>
+
+</body></html>
