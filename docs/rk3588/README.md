@@ -22,7 +22,7 @@ The Orange Pi 5 Plus is a small computer built around Rockchip's RK3588. One chi
 1. **Memory bandwidth is the usual limit**, not compute. Avoid copies.
 2. **Big and small cores differ by about 2.6 times** at full speed. Pin heavy threads to cpu4–7.
 3. **The GPU renders in tiles.** Clear on load, discard depth, and keep render passes long.
-4. **The kernel decides what works.** Vendor 6.1 supports the most hardware. Mainline has the open GPU driver, but I found no video encoder in it.
+4. **The kernel decides what works.** Vendor 6.1 supports the most hardware. Mainline has the open GPU driver, but no H.264 or H.265 encoder.
 5. **You cannot brick it with software.** MaskROM recovery is built into the chip.
 
 ## Nova on this board

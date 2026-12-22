@@ -13,6 +13,7 @@
 <h2>Read directly</h2>
 <ul>
 <li>Linux device trees (7.4 series): <a href="https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-orangepi-5-plus.dts">this board</a>, <a href="https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-orangepi-5.dtsi">shared Orange Pi 5 file</a>, <a href="https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-base.dtsi">the chip</a>, <a href="https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-opp.dtsi">clocks and voltages</a>, <a href="https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/rockchip/rk3588-base-pinctrl.dtsi">pin functions</a></li>
+<li>Linux drivers at every release tag from 6.7 to 7.4, to find when each block gained support: <a href="https://github.com/torvalds/linux/tree/master/drivers/media/platform/rockchip">video and camera</a>, <a href="https://github.com/torvalds/linux/tree/master/drivers/gpu/drm/rockchip">display</a>, <a href="https://github.com/torvalds/linux/tree/master/drivers/accel/rocket">NPU</a></li>
 <li>U-Boot: <a href="https://github.com/u-boot/u-boot/blob/master/doc/board/rockchip/rockchip.rst">Rockchip guide</a>, <a href="https://github.com/u-boot/u-boot/blob/master/configs/orangepi-5-plus-rk3588_defconfig">board configuration</a>, <a href="https://github.com/u-boot/u-boot/blob/master/include/configs/rockchip-common.h">boot order</a></li>
 <li>Mesa (27.0-devel and the 26.1 to 26.3 branches, through a GitHub mirror): <a href="https://docs.mesa3d.org/drivers/panfrost.html">Mali driver page</a>, <a href="https://github.com/chaotic-cx/mesa-mirror/blob/main/docs/features.txt">feature table</a>, <a href="https://github.com/chaotic-cx/mesa-mirror/blob/main/src/panfrost/vulkan/panvk_vX_physical_device.c">PanVK features</a>, <a href="https://docs.mesa3d.org/teflon.html">Teflon</a></li>
 <li><a href="https://github.com/orangepi-xunlong/wiringOP">wiringOP</a>, Orange Pi's GPIO library, for the header pinout</li>
@@ -32,7 +33,7 @@
 <section class="band tint"><div>
 <h2>Not settled, or not checked</h2>
 <ul><li><b>Orange Pi's own website and manual</b> could not be reached. Check the header pinout, input voltage and button positions there before wiring.</li>
-<li><b>Collabora's mainline status page</b> could not be reached either. It is the best place for the current state: <a href="https://gitlab.collabora.com/hardware-enablement/rockchip-3588/notes-for-rockchip-3588/-/blob/main/mainline-status.md">mainline-status.md</a>.</li>
+<li><b>Collabora's mainline status page</b> blocks automated readers, so I checked the kernel source instead. It is still the best running summary: <a href="https://gitlab.collabora.com/hardware-enablement/rockchip-3588/notes-for-rockchip-3588/-/blob/main/mainline-status.md">mainline-status.md</a>.</li>
 <li><b>GPU arithmetic rate:</b> 64 or 32 operations per core per clock, depending on the source.</li>
 <li><b>AV1 decode:</b> 4K60 in datasheet coverage, 8K60 in a distributor flyer.</li>
 <li><b>Top screen modes:</b> 8K60 on HDMI, 8K30 on DisplayPort and 4K on HDMI in are the commonly quoted limits. I did not find them confirmed for this board.</li>

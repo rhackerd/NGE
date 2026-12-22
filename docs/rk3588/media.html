@@ -23,16 +23,16 @@
 <table class="stack"><thead><tr><th>Block</th><th>Limit</th><th>Vendor kernel</th><th>Mainline Linux</th></tr></thead><tbody>
 <tr><td>H.265 decode</td><td>8K60</td><td>Yes</td><td>Since 7.0</td></tr>
 <tr><td>H.264 decode</td><td>8K30</td><td>Yes</td><td>Since 7.0</td></tr>
-<tr><td>VP9 decode</td><td>8K60</td><td>Yes</td><td>Not confirmed</td></tr>
-<tr><td>AV1 decode</td><td>4K60</td><td>Yes</td><td>Since about 6.7</td></tr>
-<tr><td>H.264 / H.265 encode</td><td>8K30</td><td>Yes</td><td>Not found, outside patches only</td></tr>
-<tr><td>JPEG encode</td><td></td><td>Yes</td><td>Hardware described in the device tree (<code>vepu121</code>)</td></tr>
-<tr><td>HDMI out ×2</td><td>8K60 on paper</td><td>Yes</td><td>Since 6.13, first with basic modes</td></tr>
-<tr><td>HDMI in</td><td>4K</td><td>Yes</td><td>Since about 6.15, enabled for this board</td></tr>
-<tr><td>DisplayPort on USB-C</td><td>8K30 on paper</td><td>Yes</td><td>Chip driver exists, not enabled for this board</td></tr>
-<tr><td>Camera capture</td><td></td><td>Yes</td><td>Capture since January 2026, image processor not yet</td></tr>
+<tr><td>VP9 decode</td><td>8K60</td><td>Yes</td><td>No: the driver offers only H.264 and H.265 on this chip</td></tr>
+<tr><td>AV1 decode</td><td>4K60</td><td>Yes</td><td>Since 6.7</td></tr>
+<tr><td>H.264 / H.265 encode</td><td>8K30</td><td>Yes</td><td>No driver. Outside patches exist</td></tr>
+<tr><td>JPEG encode</td><td></td><td>Yes</td><td>Since 6.12</td></tr>
+<tr><td>HDMI out ×2</td><td>8K60 on paper</td><td>Yes</td><td>First output 6.13, second on this board 6.15</td></tr>
+<tr><td>HDMI in</td><td>4K</td><td>Yes</td><td>Driver 6.15, enabled on this board 6.18</td></tr>
+<tr><td>DisplayPort on USB-C</td><td>8K30 on paper</td><td>Yes</td><td>Chip driver 6.18, not enabled for this board</td></tr>
+<tr><td>Camera capture</td><td></td><td>Yes</td><td>Capture since 7.2, image processor not yet</td></tr>
 </tbody></table>
-<p class="src">Mainline versions come partly from secondary sources. The two "for this board" notes are from the 7.4-series device tree itself. Some press material gives 8K60 for every decoder; the figures here follow coverage of Rockchip's datasheet.</p>
+<p class="src">Each mainline version is the first Linux release whose source code contains support for this chip or board. That shows the code is there, not that every mode works. Some press material gives 8K60 for every decoder; the figures here follow coverage of Rockchip's datasheet.</p>
 </div></section>
 <section class="band tint"><div>
 <h2>The display engine</h2>
@@ -63,7 +63,7 @@ v4l2-ctl -d /dev/video0 --stream-mmap --stream-count=60 --stream-to=/tmp/frames.
 <p>Replace <code>/dev/video0</code> with the right number. Copy-protected sources (HDCP) such as streaming sticks will not give a picture.</p>
 <h3>Which engine for scaling and colour conversion</h3>
 <dl><dt>RGA</dt><dd>Plain resize, rotate and format change. Low power, leaves the GPU free.</dd><dt>GPU</dt><dd>Anything that needs a custom shader.</dd><dt>VOP2</dt><dd>Scaling only for what goes on screen. It costs no extra pass.</dd></dl>
-<p class="src">Main sources: CNX Software, Collabora's announcements, a FOSDEM 2026 talk and the Linux device tree. Commands have not been run on the board. Full list on the <a href="sources.html">sources page</a>.</p>
+<p class="src">Main sources: the Linux source at each release from 6.7 to 7.4, and CNX Software for the limits. Commands have not been run on the board. Full list on the <a href="sources.html">sources page</a>.</p>
 </div></section>
 <section class="band tint"><div class="next"><a href="npu.html">Back: NPU</a><a href="software.html">Next: Setup and tuning</a></div></section>
 <script src="site.js"></script>

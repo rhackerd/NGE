@@ -88,7 +88,7 @@ l3:['L3 cache','3 MB for all CPUs','Shared by all eight cores, so data can pass 
 gpu:['Mali-G610 GPU','4 shader cores','Draws graphics and runs compute shaders. It renders in tiles, and is driven through Vulkan, OpenGL ES or OpenCL.','gpu'],
 npu:['NPU','3 cores, 6 TOPS','Runs neural networks, mostly in 8-bit integers. Models must be converted on a PC first when you use the vendor tools.','npu'],
 vdec:['Video decoders','up to 8K60','Fixed hardware that turns H.264, H.265, VP9 and AV1 streams into frames using almost no CPU.','media'],
-venc:['Video encoders','up to 8K30','Compresses frames to H.264 or H.265 in hardware. Works with the vendor kernel. I found no mainline driver.','media'],
+venc:['Video encoders','up to 8K30','Compresses frames to H.264 or H.265 in hardware. Works with the vendor kernel. Mainline Linux has no driver for it.','media'],
 rga:['RGA','2D scaler and blitter','Resizes, rotates and converts pixel formats without using the GPU.','media'],
 isp:['Camera input','VICAP + ISP','Captures camera data and turns raw sensor output into usable images.','media'],
 vop:['VOP2 display engine','4 video ports','Reads finished frames from RAM, blends layers and sends pixels to the screens at a fixed rhythm.','media'],
