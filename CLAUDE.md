@@ -3,6 +3,13 @@
 Loaded at the start of every Claude Code session in this repo. Keep it short and
 current: when a decision is made or a project changes direction, update it here.
 
+## Hard rule: rayvuk and rvk are written by the user
+
+Claude must not write a single file or line of code into rayvuk or rvk. That
+includes headers, fixes, build files and docs, and pushing to their repo.
+Claude's role there is design: discuss, answer questions, review, and point out
+bugs for the user to fix.
+
 ## Project family
 
 | Project | Role | Comparable to |
