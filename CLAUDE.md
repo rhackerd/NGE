@@ -27,6 +27,15 @@ rayvuk and rvk do not live in this repo.
   subsystem, go lower level, and optimize only the parts that need it.
 - So avoid hidden coupling between systems when designing for it.
 
+### API conventions (user's plan, 2026-12-31, "probably")
+
+- rayvuk sits on top of rvk. Naming: `rvCreateApp` (rayvuk), `rvk_createDevice` (rvk).
+- Lifecycle of an object:
+  - `build()` runs `create()` then `init()` and checks that both worked.
+    `create()` allocates and prepares; `init()` fills it and does the real work,
+    such as making the VkDevice.
+  - `destroy()` runs `teardown()` and `deinit()` (order still to be confirmed).
+
 ### Where things stand (checked 2026-12-31)
 
 - rayvuk: https://git.rhacker.site/rhacker/rayvuk (Forgejo, public). C, Apache-2.0,
