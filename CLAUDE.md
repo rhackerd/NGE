@@ -20,9 +20,18 @@ rayvuk and rvk do not live in this repo.
   subsystem, go lower level, and optimize only the parts that need it.
 - So avoid hidden coupling between systems when designing for it.
 
+### Where things stand (checked 2026-12-31)
+
+- rayvuk: https://git.rhacker.site/rhacker/rayvuk (Forgejo, public). C, Apache-2.0,
+  with parts based on raylib.h (zlib, see its `licenses/raylib.txt`). Just started:
+  only the beginning of `src/rayvuk.h` exists (version, `RVAPI`, `RV_*` allocator
+  macros) and the Makefile has no rules yet.
+- rvk: no public repo found on that server.
+- Cloud sessions need `git.rhacker.site` in the environment's allowed hosts.
+
 ### Not recorded yet
 
-- Where the rayvuk and rvk repos are, and their current state
+- Where rvk will live (inside rayvuk, like rlgl in raylib, or its own repo)
 - How NGE relates to them (shared code, predecessor, or separate)
 
 ## Working in NGE
