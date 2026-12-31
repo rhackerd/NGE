@@ -26,12 +26,11 @@ rayvuk and rvk do not live in this repo.
   with parts based on raylib.h (zlib, see its `licenses/raylib.txt`). Just started:
   only the beginning of `src/rayvuk.h` exists (version, `RVAPI`, `RV_*` allocator
   macros) and the Makefile has no rules yet.
-- rvk: no public repo found on that server.
+- rvk: will live inside the rayvuk repo for now (decided 2026-12-31). No code yet.
 - Cloud sessions need `git.rhacker.site` in the environment's allowed hosts.
 
 ### Not recorded yet
 
-- Where rvk will live (inside rayvuk, like rlgl in raylib, or its own repo)
 - How NGE relates to them (shared code, predecessor, or separate)
 
 ## Working in NGE
