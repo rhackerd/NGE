@@ -43,7 +43,7 @@ rayvuk and rvk do not live in this repo.
 - The raw Vulkan handle in a wrapper struct is always called `literal`, e.g.
   `app.device.logical.literal` is the `VkDevice`.
 
-### Bindless (researched 2026-12-31, recommended: yes, user to confirm)
+### Bindless (decided 2026-12-31: Vulkan 1.3 plus bindless)
 
 - Minimum: Vulkan 1.3 plus descriptor indexing. 1.3 does NOT guarantee descriptor
   indexing, so check the features separately. Mesa's hasvk (Intel Gen7/8) can report
@@ -51,6 +51,14 @@ rayvuk and rvk do not live in this repo.
 - Use core descriptor indexing, not VK_EXT_descriptor_buffer (being replaced) or
   VK_EXT_descriptor_heap (Feb 2026, too new). Modules only see a texture index, so
   rvk can move to heaps later.
+- Proposed: one global descriptor set owned by rvk (sampled images, samplers,
+  storage images) and one shared pipeline layout. Buffers go by device address in
+  push constants, never through descriptors.
+- Features to check: runtimeDescriptorArray, descriptorBindingPartiallyBound,
+  descriptorBindingSampledImageUpdateAfterBind,
+  descriptorBindingUpdateUnusedWhilePending,
+  shaderSampledImageArrayNonUniformIndexing (plus the storage image equivalents
+  if storage images are in the set).
 
 ### Where things stand (checked 2026-12-31)
 
