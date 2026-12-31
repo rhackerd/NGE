@@ -37,7 +37,11 @@ rayvuk and rvk do not live in this repo.
   - `destroy()` runs `teardown()` and `deinit()` (order still to be confirmed).
 - State lives in open, nested, grouped structs, e.g. `app.device.swapchain.images`.
   Each layer adds its own on top of the one below, so a program can edit any layer
-  directly. (Whether swapchain nests in device or sits beside it is still open.)
+  directly.
+- `device` is only a group: `app.device.physical`, `app.device.logical`,
+  `app.device.swapchain` (decided: swapchain stays inside the group).
+- The raw Vulkan handle in a wrapper struct is always called `literal`, e.g.
+  `app.device.logical.literal` is the `VkDevice`.
 
 ### Where things stand (checked 2026-12-31)
 
