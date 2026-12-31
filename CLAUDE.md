@@ -43,6 +43,15 @@ rayvuk and rvk do not live in this repo.
 - The raw Vulkan handle in a wrapper struct is always called `literal`, e.g.
   `app.device.logical.literal` is the `VkDevice`.
 
+### Bindless (researched 2026-12-31, recommended: yes, user to confirm)
+
+- Minimum: Vulkan 1.3 plus descriptor indexing. 1.3 does NOT guarantee descriptor
+  indexing, so check the features separately. Mesa's hasvk (Intel Gen7/8) can report
+  1.3 without it.
+- Use core descriptor indexing, not VK_EXT_descriptor_buffer (being replaced) or
+  VK_EXT_descriptor_heap (Feb 2026, too new). Modules only see a texture index, so
+  rvk can move to heaps later.
+
 ### Where things stand (checked 2026-12-31)
 
 - rayvuk: https://git.rhacker.site/rhacker/rayvuk (Forgejo, public). C, Apache-2.0,
