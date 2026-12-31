@@ -58,6 +58,10 @@ rayvuk and rvk do not live in this repo.
   next to it. Proposed: set 0 is always rvk's global set, sets 1-3 are free for the
   user. Every layout keeps the same set 0 and the same push constant range, so set 0
   stays bound across pipelines.
+- User systems may use descriptor buffers or heaps later, but only in their own
+  pipelines: neither can share a pipeline with set 0, and heaps unbind all sets.
+  rvk therefore needs a "rebind the global set" call, and `logical` config must
+  accept extra extensions and features.
 - Features to check: runtimeDescriptorArray, descriptorBindingPartiallyBound,
   descriptorBindingSampledImageUpdateAfterBind,
   descriptorBindingUpdateUnusedWhilePending,
