@@ -35,6 +35,9 @@ rayvuk and rvk do not live in this repo.
     `create()` allocates and prepares; `init()` fills it and does the real work,
     such as making the VkDevice.
   - `destroy()` runs `teardown()` and `deinit()` (order still to be confirmed).
+- State lives in open, nested, grouped structs, e.g. `app.device.swapchain.images`.
+  Each layer adds its own on top of the one below, so a program can edit any layer
+  directly. (Whether swapchain nests in device or sits beside it is still open.)
 
 ### Where things stand (checked 2026-12-31)
 
