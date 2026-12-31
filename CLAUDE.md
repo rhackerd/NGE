@@ -54,6 +54,10 @@ rayvuk and rvk do not live in this repo.
 - Proposed: one global descriptor set owned by rvk (sampled images, samplers,
   storage images) and one shared pipeline layout. Buffers go by device address in
   push constants, never through descriptors.
+- User wants the bindless part open too, so custom systems can add their own sets
+  next to it. Proposed: set 0 is always rvk's global set, sets 1-3 are free for the
+  user. Every layout keeps the same set 0 and the same push constant range, so set 0
+  stays bound across pipelines.
 - Features to check: runtimeDescriptorArray, descriptorBindingPartiallyBound,
   descriptorBindingSampledImageUpdateAfterBind,
   descriptorBindingUpdateUnusedWhilePending,
