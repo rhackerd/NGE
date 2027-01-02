@@ -27,8 +27,17 @@ rayvuk and rvk do not live in this repo.
   it works, and writes their own version of it, going lower level only where needed.
 - It is NOT about extracting modules into separate files. rayvuk is just `rayvuk.h`,
   so taking a system out would mean copying the whole library.
-- So keep functions short and readable, built from public calls and open structs,
-  with no private helpers or hidden state that a rewrite could not reach.
+- Ideally a user's own function replaces rayvuk's at link time (weak symbols;
+  proposed, not confirmed).
+
+### Code rules (user's decisions, 2027-01-02)
+
+- No hidden functions. Every function is public.
+- Aim for at most 10 lines per function, or at least very clean. Anyone should
+  understand a function by itself, without chasing unknown helpers.
+- Comment both what the code does and why.
+- Structs are open, so users can take the internals that were already built.
+- Systems (shapes, text, textures...) must not call or depend on each other.
 
 ### API conventions (user's decisions, updated 2027-01-02)
 
