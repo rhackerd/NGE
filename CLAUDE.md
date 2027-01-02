@@ -27,21 +27,24 @@ rayvuk and rvk do not live in this repo.
   subsystem, go lower level, and optimize only the parts that need it.
 - So avoid hidden coupling between systems when designing for it.
 
-### API conventions (user's plan, 2026-12-31, "probably")
+### API conventions (user's decisions, updated 2027-01-02)
 
-- rayvuk sits on top of rvk. Naming: `rvCreateApp` (rayvuk), `rvk_createDevice` (rvk).
-- Lifecycle of an object:
+- No globals, ever, in rayvuk or rvk. Simple calls take the app or module they use.
+- rayvuk sits on top of rvk. Use one naming style for both;
+  proposed: `rvCreateApp` (rayvuk), `rvkCreateDevice` (rvk).
+- Small objects (buffers, textures, pipelines) have only `create` and `destroy`.
+- Lifecycle of big objects (app, device, swapchain):
   - `build()` runs `create()` then `init()` and checks that both worked.
     `create()` allocates and prepares; `init()` fills it and does the real work,
     such as making the VkDevice.
   - `destroy()` runs `teardown()` and `deinit()` (order still to be confirmed).
 - State lives in open, nested, grouped structs, e.g. `app.device.swapchain.images`.
   Each layer adds its own on top of the one below, so a program can edit any layer
-  directly.
+  directly. Users may edit anything, even if it breaks; only warn them.
 - `device` is only a group: `app.device.physical`, `app.device.logical`,
   `app.device.swapchain` (decided: swapchain stays inside the group).
-- The raw Vulkan handle in a wrapper struct is always called `literal`, e.g.
-  `app.device.logical.literal` is the `VkDevice`.
+- The raw Vulkan handle in a wrapper struct is always called `handle` (was
+  `literal`), e.g. `app.device.logical.handle` is the `VkDevice`.
 
 ### Bindless (decided 2026-12-31: Vulkan 1.3 plus bindless)
 
@@ -79,6 +82,8 @@ rayvuk and rvk do not live in this repo.
 
 ### Not recorded yet
 
+- License: zlib or MIT would suit copied-out code better than Apache-2.0. The user
+  will decide later.
 - How NGE relates to them (shared code, predecessor, or separate)
 
 ## Working in NGE
