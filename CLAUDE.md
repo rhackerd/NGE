@@ -23,9 +23,12 @@ rayvuk and rvk do not live in this repo.
 ### rayvuk design intent
 
 - It is made only for prototyping.
-- Its systems must be liftable: a user can take one out, turn it into a custom
-  subsystem, go lower level, and optimize only the parts that need it.
-- So avoid hidden coupling between systems when designing for it.
+- The internals are meant to be read and rewritten: a user opens a function, sees how
+  it works, and writes their own version of it, going lower level only where needed.
+- It is NOT about extracting modules into separate files. rayvuk is just `rayvuk.h`,
+  so taking a system out would mean copying the whole library.
+- So keep functions short and readable, built from public calls and open structs,
+  with no private helpers or hidden state that a rewrite could not reach.
 
 ### API conventions (user's decisions, updated 2027-01-02)
 
@@ -82,8 +85,7 @@ rayvuk and rvk do not live in this repo.
 
 ### Not recorded yet
 
-- License: zlib or MIT would suit copied-out code better than Apache-2.0. The user
-  will decide later.
+- License: may change from Apache-2.0 to zlib or MIT. The user will decide later.
 - How NGE relates to them (shared code, predecessor, or separate)
 
 ## Working in NGE
